@@ -1,0 +1,13 @@
+﻿{
+  "name": "nimbus-sled",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nimbus Node option A: parametric 3D-printed ESP32 DevKit sled",
+  "scripts": {
+    "build": "node sled.mjs"
+  },
+  "dependencies": {
+    "manifold-3d": "^4.0.0",
+    "opentype.js": "^2.0.2"
+  }
+}

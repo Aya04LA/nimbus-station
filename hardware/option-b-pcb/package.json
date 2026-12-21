@@ -1,0 +1,18 @@
+{
+    "name": "option-b-pcb",
+    "version": "1.0.0",
+    "description": "Nimbus Node v1 carrier PCB (tscircuit)",
+    "main": "index.js",
+    "scripts": {
+        "build": "node export.mjs",
+        "preview": "node export.mjs --svg-only"
+    },
+    "keywords": [],
+    "type": "commonjs",
+    "dependencies": {
+        "circuit-json-to-bom-csv": "^0.0.28",
+        "circuit-json-to-gerber": "^0.0.132",
+        "circuit-json-to-kicad": "^0.0.290",
+        "tscircuit": "^0.0.3379"
+    }
+}
