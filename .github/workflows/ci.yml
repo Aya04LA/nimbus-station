@@ -47,13 +47,20 @@ jobs:
         with: { name: nimbus-node-gerbers, path: hardware/option-b-pcb/out/ }
 
   firmware:
-    if: hashFiles('firmware/platformio.ini') != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - id: fw
+        name: Firmware present?
+        run: |
+          if [ -f firmware/platformio.ini ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::no firmware/platformio.ini yet, skipping build"; fi
+      - if: steps.fw.outputs.present == 'true'
+        uses: actions/setup-python@v5
         with: { python-version: '3.12' }
-      - run: pip install platformio
-      - run: cp firmware/include/secrets.example.h firmware/include/secrets.h
-      - run: pio run -d firmware -e esp32dev
-      - run: pio test -d firmware -e native
+      - if: steps.fw.outputs.present == 'true'
+        run: |
+          pip install platformio
+          cp firmware/include/secrets.example.h firmware/include/secrets.h
+          pio run -d firmware -e esp32dev
+          pio test -d firmware -e native
