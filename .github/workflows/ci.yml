@@ -8,8 +8,8 @@ jobs:
   contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - name: Firmware header matches the contract
         run: node tools/gen-contract-header.mjs --check
@@ -26,37 +26,37 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: hardware/option-a-sled } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-a-sled/package-lock.json }
       - run: npm ci
       - run: npm run build            # fails if the mesh is not a valid closed solid
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: nimbus-sled-stl, path: hardware/option-a-sled/out/ }
 
   pcb:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: hardware/option-b-pcb } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-b-pcb/package-lock.json }
       - run: npm ci
       - run: npm run build            # re-routes the board; exits 1 on any DRC / routing error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: nimbus-node-gerbers, path: hardware/option-b-pcb/out/ }
 
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: fw
         name: Firmware present?
         run: |
           if [ -f firmware/platformio.ini ]; then echo "present=true" >> "$GITHUB_OUTPUT"
           else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::no firmware/platformio.ini yet, skipping build"; fi
       - if: steps.fw.outputs.present == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with: { python-version: '3.12' }
       - if: steps.fw.outputs.present == 'true'
         run: |
