@@ -29,14 +29,15 @@ A board designed around the ESP32 DevKit instead of a breadboard tangle. See [`h
 ### 🖨️ Printed sled: the no-solder option
 A parametric 3D-printed cradle with a labelled wire comb and an embossed logo. It prints with no supports and uses **the same footprint as the PCB**, so both fit the same enclosure. See [`sled.mjs`](hardware/option-a-sled/sled.mjs).
 
-### 📡 Firmware (in progress)
-ESP32 firmware with:
-- deep sleep, and **wake-on-rain** via an interrupt;
-- an offline buffer so no reading is ever lost;
-- a local JSON endpoint;
-- **on-device rain prediction** (Edge AI) that keeps working when the network doesn't.
+### 📡 Firmware v0.1
+ESP32 firmware (PlatformIO, Arduino) with:
+- **two power modes** chosen by a jumper: always-on, or wake → measure → publish → deep sleep;
+- **wake-on-rain**: the rain plate's comparator wakes the chip instantly. It is armed only while the plate is dry, so a wet plate can't cause a wake loop;
+- an **offline queue** in RTC memory that survives deep sleep. Readings leave the queue only after the broker confirms them (MQTT QoS 1);
+- **on-device rain prediction** (Edge AI) from the 3 h pressure tendency, which keeps working with the network unplugged;
+- a local JSON endpoint at `http://nimbus.local/api/now`, and an RGB LED + buzzer status language.
 
-Spec: [`firmware/README.md`](firmware/README.md).
+All the decision logic lives in a hardware-free core library covered by **34 unit tests that run in CI**. Details: [`firmware/README.md`](firmware/README.md).
 
 ### 📜 Contract-driven
 Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`](contract/), the interface shared with nimbus-insights. CI fails if the firmware header or the other repo's copy drifts.
@@ -48,8 +49,9 @@ Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`
 | ✅ | Printed sled designed (STL), with the screw-head clearance problem found and fixed |
 | ✅ | Shared contract + generated firmware header, checked in CI |
 | 🔜 | Stevenson screen (radiation shield), electronics box, rain-sensor cradle, mast clamp |
-| 🔜 | Firmware v1: sensors → MQTT, power modes, wake-on-rain, offline buffer |
-| 🔜 | Edge rain model on device (model trained in nimbus-insights) |
+| ✅ | Firmware v0.1: sensors → MQTT, power modes, wake-on-rain, offline queue; builds + 34 unit tests in CI |
+| 🔜 | First flash on the real station, sensor calibration |
+| 🔜 | Trained edge rain model on device (the rule-based fallback runs today; the model comes from nimbus-insights) |
 | 🔜 | Real measurements: deep-sleep current, battery life, RSSI |
 
 ## Build it
@@ -57,6 +59,7 @@ Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`
 cd hardware/option-a-sled && npm ci && npm run build   # -> out/nimbus-sled.stl
 cd hardware/option-b-pcb  && npm ci && npm run build   # -> out/ gerbers, BOM, KiCad, SVGs
 node tools/gen-contract-header.mjs                     # after any contract change
+cd firmware && pio run -e esp32dev && pio test -e native   # firmware build + unit tests
 ```
 
 ## Repo map
