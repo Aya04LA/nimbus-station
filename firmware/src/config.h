@@ -2,7 +2,7 @@
 // Nothing secret lives here (that is include/secrets.h).
 #pragma once
 
-#define NIMBUS_FW_VERSION "0.1.0"
+#define NIMBUS_FW_VERSION "0.2.0"
 
 // ---- Pins (see firmware/README.md). Every analog input is on ADC1: ADC2 dies with Wi-Fi.
 #define PIN_I2C_SDA 21
