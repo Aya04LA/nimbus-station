@@ -211,9 +211,25 @@ void test_logistic_model_maths() {
   TEST_ASSERT_TRUE(isnan(predictRain(m, x)));
 }
 
-void test_placeholder_model_is_marked_untrained() {
-  TEST_ASSERT_FALSE(builtinModel().trained);
-  TEST_ASSERT_TRUE(isSemver(builtinModel().version));
+// Check values computed in Python by nimbus-insights and listed in edge_model.h.
+// A new edge_model.h brings new values: update them here.
+void test_installed_model_matches_python() {
+  const LogisticModel& m = builtinModel();
+  TEST_ASSERT_TRUE(m.trained);
+  TEST_ASSERT_EQUAL_STRING("1.0.0", m.version);
+  const struct { float tend3h, rh, hour, p; } expected[] = {
+      {-2.0f, 80.0f, 6.0f, 0.0635f}, {0.0f, 95.0f, 22.0f, 0.1940f}, {1.0f, 40.0f, 14.0f, 0.0440f}};
+  for (const auto& e : expected) {
+    float x[EDGE_FEATURES];
+    edgeFeatures(e.tend3h, e.rh, e.hour, x);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, e.p, predictRain(m, x));
+  }
+}
+
+// The latch re-arms at threshold - 0.1: at or below 0.1 it would stay silent after one alert.
+void test_installed_model_can_alert_again() {
+  TEST_ASSERT_TRUE(builtinModel().threshold > 0.1f);
+  TEST_ASSERT_TRUE(builtinModel().threshold < 1.0f);
 }
 
 void test_zambretti_rule() {
@@ -380,7 +396,8 @@ int main() {
   RUN_TEST(test_tendency_needs_45_minutes);
   RUN_TEST(test_add_pressure_decimates_and_resets_on_clock_jump);
   RUN_TEST(test_logistic_model_maths);
-  RUN_TEST(test_placeholder_model_is_marked_untrained);
+  RUN_TEST(test_installed_model_matches_python);
+  RUN_TEST(test_installed_model_can_alert_again);
   RUN_TEST(test_zambretti_rule);
   RUN_TEST(test_forecast_latch_fires_once_with_hysteresis);
   RUN_TEST(test_rain_now_latch_edge_and_gap);
