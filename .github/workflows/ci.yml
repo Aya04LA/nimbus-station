@@ -64,3 +64,9 @@ jobs:
           cp firmware/include/secrets.example.h firmware/include/secrets.h
           pio run -d firmware -e esp32dev
           pio test -d firmware -e native
+      - if: steps.fw.outputs.present == 'true'
+        name: Same firmware on the virtual board
+        run: |
+          pip install ziglang==0.17.1
+          python firmware/sim/build.py
+          node --test firmware/sim/board.test.mjs

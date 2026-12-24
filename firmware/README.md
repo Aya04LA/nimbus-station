@@ -91,6 +91,16 @@ Kaoutar's exporter writes this file. The firmware reads exactly these macros:
 ```
 The feature order is fixed: `tend3h` (hPa per 3 h, **station** pressure), `rh` (%), `hour_sin`, `hour_cos`, where the hour is local time from `TZ_INFO`. The device computes `z = intercept + Σ coef·(x − mean)/scale` and then `p = 1/(1+e^−z)`. The unit test `test_installed_model_matches_python` checks that the chip's code gives the probabilities Python computed for the installed file.
 
+### Virtual board: the firmware without the hardware
+```bash
+python -m http.server 8770 --directory firmware/sim/web    # then open http://localhost:8770
+```
+`sim/` compiles **this firmware, unchanged** (`main`, `net`, `sensors`, `station`, `ui` and all of `nimbus_core`) to WebAssembly and runs it in a web page: pour water on the plate, unplug a sensor, cut the Wi-Fi, bring the rain in, and watch the LED, buzzer, serial monitor and MQTT messages. It works offline.
+
+Only what surrounds the code is simulated, in `sim/sim.cpp`: pins, sensors, Wi-Fi, broker and clock. **It can't show** electrical problems, real sensor behaviour, battery mode, or the local web page (`web.cpp`), so it doesn't replace the first flash.
+
+After changing the firmware: `pip install ziglang==0.17.1`, then `pio run -d firmware` once (it downloads ArduinoJson), `python firmware/sim/build.py` and `node --test firmware/sim/board.test.mjs`.
+
 ### LED language
 | Pattern | Meaning | Priority |
 |---|---|---|

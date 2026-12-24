@@ -50,6 +50,7 @@ Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`
 | ✅ | Shared contract + generated firmware header, checked in CI |
 | 🔜 | Stevenson screen (radiation shield), electronics box, rain-sensor cradle, mast clamp |
 | ✅ | Firmware v0.2: sensors → MQTT, power modes, wake-on-rain, offline queue; builds + 35 unit tests in CI |
+| ✅ | Virtual board: the real firmware running in a web page, with 6 tests ([how](firmware/README.md#virtual-board-the-firmware-without-the-hardware)) |
 | 🔜 | First flash on the real station, sensor calibration |
 | ✅ | Trained rain model 1.0.0 from nimbus-insights compiled in, checked against Python (not yet run on a real board) |
 | 🔜 | Real measurements: deep-sleep current, battery life, RSSI |

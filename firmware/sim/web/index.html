@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:">
+<meta name="description" content="The Nimbus weather station's real firmware, running on a virtual ESP32">
+<title>Nimbus: carte virtuelle</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Nimbus <span class="muted" data-t="title"></span></h1>
+  <span class="chip" data-t="simulated"></span>
+  <button id="sound" type="button" class="button" aria-pressed="true"></button>
+  <button id="lang" type="button" class="button"></button>
+</header>
+<main>
+  <p class="muted intro" data-t="intro"></p>
+  <p id="error" role="alert" hidden></p>
+
+  <section class="card stage" aria-labelledby="state">
+    <div class="stage-head">
+      <p id="state" class="state" role="status"></p>
+      <p class="muted clock"><span data-t="clock"></span> <b id="clock"></b> · <span id="next"></span></p>
+    </div>
+    <svg id="board" viewBox="50 20 810 512" role="group">
+      <g class="wires" aria-hidden="true">
+        <path class="w1" d="M200 95 C290 95 280 215 362 215"/>
+        <path class="w2" d="M200 262 C280 262 290 265 362 265"/>
+        <path class="w3" d="M200 282 C280 282 290 295 362 295"/>
+        <path class="w1" d="M185 440 C290 440 280 375 362 375"/>
+        <path class="w2" d="M650 110 C600 110 610 215 538 215"/>
+        <path class="w3" d="M650 130 C615 130 620 245 538 245"/>
+        <path class="wr" d="M692 318 C640 318 620 295 538 295"/>
+        <path class="wg" d="M692 330 C640 330 620 320 538 320"/>
+        <path class="wb" d="M692 342 C640 342 620 345 538 345"/>
+        <path class="w1" d="M672 455 C600 455 610 395 538 395"/>
+      </g>
+
+      <g class="esp" aria-hidden="true">
+        <rect x="362" y="110" width="176" height="340" rx="10" class="pcb"/>
+        <rect x="395" y="118" width="110" height="90" rx="4" class="can"/>
+        <path d="M405 132h16v-8h16v8h16v-8h16v8h16v-8h12" class="antenna"/>
+        <text x="450" y="172" class="t-can">ESP32</text>
+        <rect x="428" y="424" width="44" height="34" rx="4" class="can"/>
+        <rect x="425" y="300" width="50" height="50" rx="3" class="chipset"/>
+        <circle cx="450" cy="390" r="5" class="power"/>
+        <g class="pins">
+          <text x="374" y="220">4</text><text x="374" y="270">21</text><text x="374" y="300">22</text><text x="374" y="380">35</text>
+          <text x="526" y="220" class="end">34</text><text x="526" y="250" class="end">27</text>
+          <text x="526" y="300" class="end">16</text><text x="526" y="325" class="end">17</text><text x="526" y="350" class="end">18</text><text x="526" y="400" class="end">19</text>
+        </g>
+      </g>
+
+      <g id="part-dht">
+        <rect x="70" y="35" width="130" height="120" rx="10" class="dht"/>
+        <path d="M88 55h94M88 72h94M88 89h94M88 106h94M88 123h94M110 48v88M135 48v88M160 48v88" class="grille"/>
+        <text x="135" y="180" class="name">DHT22</text>
+        <text x="135" y="202" class="value" id="v-dht"></text>
+      </g>
+      <g id="part-bmp">
+        <rect x="80" y="236" width="120" height="72" rx="8" class="bmp"/>
+        <rect x="105" y="256" width="34" height="32" rx="3" class="can"/><circle cx="130" cy="264" r="2.5" class="hole"/>
+        <text x="140" y="332" class="name">BMP280</text>
+        <text x="140" y="354" class="value" id="v-bmp"></text>
+      </g>
+      <g>
+        <circle cx="140" cy="440" r="42" id="sunlight"/>
+        <circle cx="140" cy="440" r="30" class="ldr"/>
+        <path d="M120 430h40v7h-40v7h40v7h-40" class="ldr-track"/>
+        <text x="140" y="502" class="name" data-t="ldr"></text>
+        <text x="140" y="524" class="value" id="v-ldr"></text>
+      </g>
+
+      <g id="plate" role="button" tabindex="0">
+        <rect x="650" y="30" width="190" height="130" rx="8" class="plate"/>
+        <path d="M668 48h154M668 62h154M668 76h154M668 90h154M668 104h154M668 118h154M668 132h154M668 146h154" class="track"/>
+        <g id="drops"></g>
+        <text x="745" y="188" class="name" data-t="plate"></text>
+        <text x="745" y="210" class="value" id="v-plate"></text>
+      </g>
+      <g>
+        <circle cx="735" cy="330" r="85" id="halo"/>
+        <path d="M711 356v-32a24 24 0 0 1 48 0v32z" id="bulb"/>
+        <rect x="705" y="354" width="60" height="9" rx="3" class="base"/>
+        <text x="735" y="396" class="name" data-t="led"></text>
+      </g>
+      <g>
+        <circle cx="715" cy="455" r="42" class="buzzer"/><circle cx="715" cy="455" r="7" class="hole"/>
+        <g id="waves"><path d="M770 430a36 36 0 0 1 0 50M785 418a54 54 0 0 1 0 74"/></g>
+        <text x="715" y="522" class="name" data-t="buzzer"></text>
+      </g>
+    </svg>
+    <div class="actions">
+      <button id="pour" type="button" class="button primary" data-t="pour"></button>
+      <button id="storm" type="button" class="button" data-t="storm"></button>
+      <button id="minute" type="button" class="button" data-t="minute"></button>
+      <button id="reset" type="button" class="button" data-t="reset"></button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="weather-title">
+    <h2 id="weather-title" data-t="weather"></h2>
+    <div class="sliders" id="sliders"></div>
+    <p class="muted small" data-t="weatherNote"></p>
+  </section>
+
+  <section class="card" aria-labelledby="plugs-title">
+    <h2 id="plugs-title" data-t="plugs"></h2>
+    <div class="switches" id="switches"></div>
+    <dl class="facts">
+      <div><dt data-t="queued"></dt><dd id="queued"></dd></div>
+      <div><dt data-t="tendency"></dt><dd id="tendency"></dd></div>
+      <div><dt data-t="rainP"></dt><dd id="rain-p"></dd></div>
+    </dl>
+  </section>
+
+  <section class="card" aria-labelledby="mqtt-title">
+    <h2 id="mqtt-title" data-t="mqtt"></h2>
+    <ol id="mqtt" class="log" tabindex="0"></ol>
+  </section>
+  <section class="card" aria-labelledby="serial-title">
+    <h2 id="serial-title" data-t="serial"></h2>
+    <ol id="serial" class="log" tabindex="0"></ol>
+  </section>
+</main>
+<footer class="muted small" data-t="footer"></footer>
+</body>
+</html>
