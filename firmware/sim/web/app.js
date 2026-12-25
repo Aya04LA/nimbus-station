@@ -1,9 +1,12 @@
 import { createBoard } from "./board.js";
+import { createLink } from "./link.js";
 
 const texts = {
   fr: {
     title: "carte virtuelle", simulated: "Simulation", other: "EN", soundOn: "Son activé", soundOff: "Son coupé",
     intro: "Le vrai programme de la station, celui de l'ESP32, tourne ici sur une carte virtuelle. Seuls les capteurs, le Wi-Fi et le serveur sont simulés.",
+    introLinked: "Le vrai programme de la station tourne ici sur une carte virtuelle. Ses messages vont au vrai backend et s'affichent sur le dashboard.",
+    links: { linked: "Relié au dashboard", lost: "Dashboard injoignable, nouvel essai", replaced: "Une autre carte a pris le relais : redémarre pour reprendre" },
     clock: "Horloge de la station", next: (s) => `prochaine mesure dans ${s} s`,
     ldr: "Lumière (LDR)", plate: "Capteur de pluie", led: "LED RGB", buzzer: "Buzzer",
     pour: "Verser de l'eau", storm: "Faire arriver la pluie (1 h)", minute: "Avancer d'une minute", reset: "Redémarrer",
@@ -19,6 +22,8 @@ const texts = {
   en: {
     title: "virtual board", simulated: "Simulation", other: "FR", soundOn: "Sound on", soundOff: "Sound off",
     intro: "The station's real ESP32 program runs here on a virtual board. Only the sensors, the Wi-Fi and the server are simulated.",
+    introLinked: "The station's real program runs here on a virtual board. Its messages go to the real backend and show up on the dashboard.",
+    links: { linked: "Linked to the dashboard", lost: "Dashboard unreachable, retrying", replaced: "Another board has taken over: restart to resume" },
     clock: "Station clock", next: (s) => `next reading in ${s} s`,
     ldr: "Light (LDR)", plate: "Rain sensor", led: "RGB LED", buzzer: "Buzzer",
     pour: "Pour water", storm: "Bring the rain in (1 h)", minute: "Skip one minute", reset: "Restart",
@@ -53,6 +58,19 @@ let stormStart = null;
 let stormTime = 0;
 let lastReadingAt = 0;
 let sound = true;
+let running = false;
+
+// Opened by the laptop demo of nimbus-insights: the messages go to its server
+const channel = "BroadcastChannel" in window ? new BroadcastChannel("nimbus") : null;
+let linkState = "";
+const link = new URLSearchParams(location.search).has("link")
+  ? createLink({
+      clock: () => board.clock,
+      onState: (s) => { linkState = s; },
+      onStored: () => channel?.postMessage("new"), // the dashboard needn't wait for its next refresh
+      fetch: (...a) => window.fetch(...a),
+    })
+  : null;
 
 // ---------------------------------------------------------------- buzzer
 let audio = null;
@@ -83,29 +101,52 @@ function addLine(id, build) {
   while (list.children.length > LOG_LINES) list.firstChild.remove();
   if (following) list.scrollTop = list.scrollHeight;
 }
-const clockText = (s) => new Date((s + 3600) * 1000).toISOString().slice(11, 19); // the station is at UTC+1
+const clockText = (s) => new Date(s * 1000).toLocaleTimeString("fr-FR"); // local time, as on the dashboard
 
 async function restart() {
+  running = false;
+  $("reset").disabled = true;
+  const begin = await link?.start();
   $("mqtt").replaceChildren();
   $("serial").replaceChildren();
-  weather = { ...FAIR };
+  weather = { ...FAIR, ...startWeather(begin) };
   stormMinutes = 0;
   board = await createBoard(bytes, {
     onSerial: (line, at) => {
       if (line.startsWith("[measure]")) lastReadingAt = at;
       addLine("serial", (li) => li.append(`${clockText(at)}  ${line}`));
     },
-    onMqtt: (m) => addLine("mqtt", (li) => {
-      const topic = document.createElement("b");
-      topic.textContent = `${clockText(m.ts)}  ${m.topic}`;
-      li.append(topic, m.payload);
-    }),
+    onMqtt: (m) => {
+      link?.send(m.topic, m.payload);
+      addLine("mqtt", (li) => {
+        const topic = document.createElement("b");
+        topic.textContent = `${clockText(m.ts)}  ${m.topic}`;
+        li.append(topic, m.payload);
+      });
+    },
   });
   applyInputs();
-  // Noon today at the station, so that the demo doesn't depend on the time of day
+  // Always 11:00 UTC, so that the demo doesn't depend on the time of day
   const midnight = Math.floor(Date.now() / 86_400_000) * 86_400;
-  board.boot(midnight + 11 * 3600);
+  board.boot(begin?.clock ?? midnight + 11 * 3600);
+  running = true;
+  if (link) channel?.postMessage("new"); // the server has just forgotten the previous board
+  $("reset").disabled = false;
   render();
+}
+
+// Carries on from the last reading of the history, so that the curves have no step
+function startWeather(begin) {
+  if (!begin) return {};
+  const { t, h, p, light } = begin.weather;
+  return { t, h, p, light: light * 100 };
+}
+
+function fail(error) {
+  console.error(error);
+  text("error", t.failed);
+  $("error").hidden = false;
+  $("reset").disabled = false;
 }
 
 function applyInputs() {
@@ -147,6 +188,7 @@ let previous = performance.now();
 function frame(now) {
   const ms = Math.min(1000, now - previous); // a hidden tab pauses the board
   previous = now;
+  if (!running) return requestAnimationFrame(frame);
   if (weather.water > 0 && !$("s-water").matches(":active")) {
     weather.water = Math.max(0, weather.water - (ms / 1000 / DRYING_S) * 100);
   }
@@ -181,6 +223,8 @@ function drawLed() {
 
 function render() {
   text("state", t.states[board.pattern]);
+  text("link", linkState ? t.links[linkState] : "");
+  $("link").dataset.state = linkState;
   text("clock", clockText(board.clock));
   text("next", t.next(Math.max(0, Math.ceil(60 - (board.clock - lastReadingAt)))));
   drawLed();
@@ -212,6 +256,7 @@ function translate() {
   document.documentElement.lang = lang;
   document.title = `Nimbus: ${t.title}`;
   for (const el of document.querySelectorAll("[data-t]")) el.textContent = t[el.dataset.t];
+  if (link) text("intro", t.introLinked);
   $("lang").textContent = t.other;
   $("lang").setAttribute("aria-label", lang === "fr" ? "English" : "Français");
   $("sound").textContent = sound ? t.soundOn : t.soundOff;
@@ -275,7 +320,8 @@ $("minute").addEventListener("click", () => {
 });
 $("reset").addEventListener("click", () => {
   for (const key of Object.keys(plugs)) $(`p-${key}`).checked = plugs[key] = true;
-  restart();
+  $("error").hidden = true;
+  restart().catch(fail);
 });
 $("lang").addEventListener("click", () => {
   lang = lang === "fr" ? "en" : "fr";
@@ -294,8 +340,7 @@ try {
   bytes = await response.arrayBuffer();
   await restart();
   requestAnimationFrame(frame);
+  if (link) setInterval(() => running && link.beat(), 1000);
 } catch (error) {
-  console.error(error);
-  text("error", t.failed);
-  $("error").hidden = false;
+  fail(error);
 }

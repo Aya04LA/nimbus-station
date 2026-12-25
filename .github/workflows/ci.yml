@@ -69,4 +69,4 @@ jobs:
         run: |
           pip install ziglang==0.17.1
           python firmware/sim/build.py
-          node --test firmware/sim/board.test.mjs
+          node --test firmware/sim/board.test.mjs firmware/sim/link.test.mjs

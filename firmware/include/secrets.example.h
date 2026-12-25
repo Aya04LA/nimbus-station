@@ -13,5 +13,6 @@
 #define STATION_ALTITUDE_M 0               // for sea-level pressure on the local JSON endpoint
 
 // POSIX TZ string for the station's local time (the edge model uses the hour of day).
-// Morocco is UTC+1 most of the year: "<+01>-1". Paris: "CET-1CEST,M3.5.0,M10.5.0/3".
+// Keep UTC+1 with rain model 1.0.0: it was trained on UTC+1 hours, so any other value shifts its
+// predictions, even though Morocco went back to UTC+0 in autumn 2026.
 #define TZ_INFO        "<+01>-1"

@@ -101,6 +101,8 @@ Only what surrounds the code is simulated, in `sim/sim.cpp`: pins, sensors, Wi-F
 
 After changing the firmware: `pip install ziglang==0.17.1`, then `pio run -d firmware` once (it downloads ArduinoJson), `python firmware/sim/build.py` and `node --test firmware/sim/board.test.mjs`.
 
+**With the dashboard:** in [nimbus-insights](https://github.com/K40ut4r/nimbus-insights), cloned next to this repository, `python -m nimbus.demo --board` opens the board and the dashboard side by side. What the board publishes goes through the real backend.
+
 ### LED language
 | Pattern | Meaning | Priority |
 |---|---|---|
