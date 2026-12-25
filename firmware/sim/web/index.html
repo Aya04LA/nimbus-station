@@ -18,12 +18,13 @@
   <button id="lang" type="button" class="button"></button>
 </header>
 <main>
-  <p class="muted intro" data-t="intro"></p>
+  <p id="intro" class="muted intro" data-t="intro"></p>
   <p id="error" role="alert" hidden></p>
 
   <section class="card stage" aria-labelledby="state">
     <div class="stage-head">
       <p id="state" class="state" role="status"></p>
+      <p id="link" class="link" role="status"></p>
       <p class="muted clock"><span data-t="clock"></span> <b id="clock"></b> · <span id="next"></span></p>
     </div>
     <svg id="board" viewBox="50 20 810 512" role="group">
