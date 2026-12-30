@@ -99,3 +99,6 @@ Part of **Nimbus**, a two-person project:
 
 ## Credits
 Built with [tscircuit](https://github.com/tscircuit/tscircuit), [Manifold](https://github.com/elalish/manifold), [opentype.js](https://github.com/opentypejs/opentype.js), [ArduinoJson](https://github.com/bblanchon/ArduinoJson), [arduino-mqtt](https://github.com/256dpi/arduino-mqtt), and Adafruit's [BMP280](https://github.com/adafruit/Adafruit_BMP280_Library) and [DHT](https://github.com/adafruit/DHT-sensor-library) libraries. The letters on the sled are [DejaVu Sans Bold](https://dejavu-fonts.github.io/) ([licence](hardware/option-a-sled/font/LICENSE.txt)).
+
+## Licence
+[MIT](LICENSE) for the work in this repository. Two parts come from elsewhere: the rain model in `firmware/include/edge_model.h` was trained by Kaoutar in [nimbus-insights](https://github.com/K40ut4r/nimbus-insights), and the sled's font has [its own licence](hardware/option-a-sled/font/LICENSE.txt).
