@@ -9,6 +9,7 @@
 #include "conversions.h"
 #include "edge.h"
 #include "net.h"
+#include "nimbus_contract.h"
 #include "payload.h"
 #include "ring_buffer.h"
 #include "secrets.h"
@@ -22,44 +23,73 @@ namespace {
 
 constexpr uint16_t OUTBOX_SLOTS = 64;  // 64 min always-on, 5 h 20 min at 5 min in battery mode
 
+// An alert waits here until the broker confirms it. A "rain now" that arrives two hours late is
+// noise, so an old one is dropped.
+struct PendingAlert {
+  uint32_t ts;  // when it happened
+  nimbus::AlertType type;
+  float p;
+  char detail[60];
+};
+uint32_t maxAgeS(nimbus::AlertType t) { return t == nimbus::ALERT_RAIN_NOW ? 600 : 3600; }
+
 // Survives deep sleep. Must stay trivially constructible (see ring_buffer.h).
 struct RtcState {
   uint32_t magic;
   uint32_t seq;
+  uint32_t clock;       // when the clock was first set; before that, dates are seconds since power-on
   uint32_t interval_s;  // 0 = default for the mode
   char expected_model[16];
-  uint16_t last_faults;
+  nimbus::FaultLatch faults;
   uint32_t dropped;
   nimbus::ForecastLatch forecast;
   nimbus::RainNowLatch rain_now;
   nimbus::PressureHistory pressure;
   nimbus::RingBuffer<nimbus::Reading, OUTBOX_SLOTS> outbox;
+  nimbus::RingBuffer<PendingAlert, 4> alerts;
 };
 // Changes whenever the layout changes, so new firmware never reads old garbage.
-constexpr uint32_t RTC_MAGIC = 0x4E494D00u ^ (uint32_t)sizeof(RtcState);
+constexpr uint32_t RTC_MAGIC = 0x4E494D01u ^ (uint32_t)sizeof(RtcState);
 RTC_DATA_ATTR RtcState rtc;
-
-// Alerts are live-only: a "rain now" that arrives two hours late is noise. When offline
-// they still show on the LED and buzzer, and are dropped here.
-struct PendingAlert {
-  nimbus::AlertType type;
-  float p;
-  char detail[80];
-};
-PendingAlert alerts[4];
-uint8_t alertCount = 0;
 
 uint8_t stationMode = nimbus::MODE_ALWAYS_ON;
 Snapshot snap{};
 
-uint32_t nowTs() { return net::timeValid() ? (uint32_t)time(nullptr) : 0; }
+// Until NTP answers, the chip's clock counts from power-on, also through deep sleep. Readings,
+// alerts and pressure are stamped with it, then moved to the real time by setDates().
+uint32_t bootClock = 0;  // the chip's clock when this wake began
+uint32_t bootMs = 0;
+
+bool dated(uint32_t ts) { return ts >= NIMBUS_TELEMETRY_TS_MIN; }
+
+uint32_t sincePowerOn() { return bootClock + (millis() - bootMs) / 1000 + 1; }  // never 0
+
+// Does its work once, right after the first NTP answer.
+void setDates() {
+  if (dated(rtc.clock) || !net::timeValid()) return;
+  if (!dated(bootClock)) {
+    const uint32_t offset = (uint32_t)time(nullptr) - sincePowerOn();
+    for (uint16_t i = 0; i < rtc.outbox.size(); ++i) rtc.outbox.at(i).ts += offset;
+    for (uint16_t i = 0; i < rtc.alerts.size(); ++i) rtc.alerts.at(i).ts += offset;
+    nimbus::shiftPressure(rtc.pressure, offset);
+    if (rtc.rain_now.last_wet_ts) rtc.rain_now.last_wet_ts += offset;
+    if (snap.has_reading) snap.last.ts += offset;
+  }
+  rtc.clock = (uint32_t)time(nullptr);
+}
+
+uint32_t nowTs() {
+  setDates();
+  return dated(rtc.clock) ? (uint32_t)time(nullptr) : sincePowerOn();
+}
 
 void queueAlert(nimbus::AlertType type, float p, const char* detail) {
-  if (alertCount >= sizeof alerts / sizeof alerts[0]) return;
-  PendingAlert& a = alerts[alertCount++];
+  PendingAlert a{};
+  a.ts = nowTs();
   a.type = type;
   a.p = p;
-  strlcpy(a.detail, detail ? detail : "", sizeof a.detail);
+  strlcpy(a.detail, detail, sizeof a.detail);
+  rtc.alerts.push(a);  // full = the oldest one goes
   Serial.printf("[alert] %s %s\n", nimbus::alertTypeName(type), a.detail);
 }
 
@@ -81,23 +111,23 @@ void describeFaults(uint16_t f, char* out, size_t cap) {
 }
 
 void runEdge(const nimbus::Reading& r) {
-  const bool haveTime = r.ts != 0;
-  if (haveTime && !(snap.faults & nimbus::FAULT_P)) nimbus::addPressure(rtc.pressure, r.ts, r.p);
-  snap.tend3h = haveTime ? nimbus::tendency3h(rtc.pressure, r.ts) : NAN;
+  if (!(snap.faults & nimbus::FAULT_P)) nimbus::addPressure(rtc.pressure, r.ts, r.p);
+  snap.tend3h = nimbus::tendency3h(rtc.pressure, r.ts);
   const float t_for_sea = isnan(r.t) ? 15.0f : r.t;
   snap.p_sea = isnan(r.p) ? NAN : nimbus::seaLevelPressure(r.p, STATION_ALTITUDE_M, t_for_sea);
   snap.dew_point = nimbus::dewPoint(r.t, r.h);
 
   const nimbus::LogisticModel& m = nimbus::builtinModel();
-  snap.model_trained = m.trained;
-  if (m.trained) {
+  snap.from_model = m.trained && dated(r.ts);  // the model needs the hour of the day
+  char d[60];
+  if (snap.from_model) {
     float x[nimbus::EDGE_FEATURES];
-    nimbus::edgeFeatures(snap.tend3h, r.h, haveTime ? localHour(r.ts) : NAN, x);
+    nimbus::edgeFeatures(snap.tend3h, r.h, localHour(r.ts), x);
     snap.rain_p = nimbus::predictRain(m, x);
     snap.rain_predicted = !isnan(snap.rain_p) && snap.rain_p >= m.threshold;
-    snap.forecast = snap.rain_predicted ? "Edge model: rain likely" : "Edge model: dry";
+    snap.forecast = isnan(snap.rain_p) ? "Not enough readings yet"
+                                       : (snap.rain_predicted ? "Edge model: rain likely" : "Edge model: dry");
     if (nimbus::updateForecastLatch(rtc.forecast, snap.rain_p, m.threshold)) {
-      char d[48];
       snprintf(d, sizeof d, "edge model %s", m.version);
       queueAlert(nimbus::ALERT_RAIN_FORECAST, snap.rain_p, d);
     }
@@ -107,17 +137,29 @@ void runEdge(const nimbus::Reading& r) {
     snap.rain_predicted = f.rain;
     snap.forecast = f.text;
     if (nimbus::updateForecastLatch(rtc.forecast, f.rain ? 1.0f : 0.0f, 0.5f)) {
-      char d[80];
       snprintf(d, sizeof d, "rule: %s", f.text);
       queueAlert(nimbus::ALERT_RAIN_FORECAST, NAN, d);
     }
   }
 }
 
+// Sends the alert for the current sensor problems, if the server doesn't know them yet.
+void sendFault() {
+  const uint16_t faults = snap.has_reading ? snap.faults & ~(uint16_t)nimbus::FAULT_TS : 0;
+  const uint32_t now = nowTs();
+  if (!nimbus::faultDue(rtc.faults, faults, now) || !net::online()) return;
+  char d[60], buf[200];
+  describeFaults(faults, d, sizeof d);
+  if (nimbus::formatAlert(now, nimbus::ALERT_SENSOR_FAULT, NAN, d, buf, sizeof buf) < 0) return;
+  if (net::publish(net::ALERT, buf)) nimbus::faultDelivered(rtc.faults, faults, now);
+}
+
 }  // namespace
 
 void begin(uint8_t m, bool cold) {
   stationMode = m;
+  bootClock = (uint32_t)time(nullptr);
+  bootMs = millis();
   if (cold || rtc.magic != RTC_MAGIC) {
     memset(&rtc, 0, sizeof rtc);
     rtc.magic = RTC_MAGIC;
@@ -161,19 +203,12 @@ void measure() {
 
   runEdge(r);
 
-  // A sensor problem is reported once when it appears (or changes), not every reading.
-  const uint16_t sensorFaults = snap.faults & ~(uint16_t)nimbus::FAULT_TS;
-  if (sensorFaults && sensorFaults != rtc.last_faults) {
-    char d[80];
-    describeFaults(sensorFaults, d, sizeof d);
-    queueAlert(nimbus::ALERT_SENSOR_FAULT, NAN, d);
-  }
-  rtc.last_faults = sensorFaults;
-
-  if (snap.faults & nimbus::FAULT_BLOCKING) {
-    ++rtc.dropped;  // required field missing (or no clock yet): the contract forbids publishing it
-    char d[80];
-    describeFaults(snap.faults & nimbus::FAULT_BLOCKING, d, sizeof d);
+  // Without a clock yet the reading is kept: setDates() gives it its real time later.
+  const uint16_t blocking = snap.faults & nimbus::FAULT_BLOCKING & ~(uint16_t)nimbus::FAULT_TS;
+  if (blocking) {
+    ++rtc.dropped;  // required field missing: the contract forbids publishing it
+    char d[60];
+    describeFaults(blocking, d, sizeof d);
     Serial.printf("[measure] seq %lu not publishable (%s)\n", (unsigned long)r.seq, d);
     return;
   }
@@ -183,31 +218,37 @@ void measure() {
                 rtc.outbox.size());
 }
 
-bool pollRain() {
-  if (!nimbus::updateRainNowLatch(rtc.rain_now, sensors::rainWet(), nowTs())) return false;
+void pollRain(bool woken) {
+  if (!nimbus::updateRainNowLatch(rtc.rain_now, woken || sensors::rainWet(), nowTs())) return;
   queueAlert(nimbus::ALERT_RAIN_NOW, NAN, "rain plate comparator");
   ui::chirp(3);
-  return true;
 }
 
+bool rainWakeUseful() { return nimbus::rainNowArmed(rtc.rain_now, nowTs()); }
+
 void flush() {
+  if (!dated(nowTs())) return;  // the contract requires a real date
+
+  // Alerts first: they are what someone is waiting for.
   char buf[320];
+  while (!rtc.alerts.empty()) {
+    const PendingAlert& a = rtc.alerts.oldest();
+    if (nowTs() - a.ts <= maxAgeS(a.type)) {
+      if (!net::online()) break;
+      if (nimbus::formatAlert(a.ts, a.type, a.p, a.detail, buf, sizeof buf) > 0 && !net::publish(net::ALERT, buf))
+        break;  // no PUBACK: keep it, retry later
+    }
+    rtc.alerts.pop();
+  }
+  sendFault();
   while (!rtc.outbox.empty() && net::online()) {
     if (nimbus::formatTelemetry(rtc.outbox.oldest(), NIMBUS_FW_VERSION, buf, sizeof buf) < 0) {
       rtc.outbox.pop();  // cannot happen with a 320-byte buffer; never wedge the queue
       continue;
     }
-    if (!net::publish(net::TELEMETRY, buf)) break;  // no PUBACK: keep it, retry later
+    if (!net::publish(net::TELEMETRY, buf)) break;
     rtc.outbox.pop();
   }
-  const uint32_t ts = nowTs();
-  for (uint8_t i = 0; i < alertCount; ++i) {
-    const PendingAlert& a = alerts[i];
-    if (ts == 0 || !net::online()) break;
-    if (nimbus::formatAlert(ts, a.type, a.p, a.detail[0] ? a.detail : nullptr, buf, sizeof buf) > 0)
-      net::publish(net::ALERT, buf);
-  }
-  alertCount = 0;
 }
 
 nimbus::StationState uiState() {

@@ -93,3 +93,120 @@ test("damp air at midday: the trained model on the chip predicts rain", async ()
   assert.equal(alert.type, "rain_forecast");
   assert.match(alert.detail, /edge model 1\.0\.0/);
 });
+
+test("rain while offline: the alert goes out first after the reconnection, with its real time", async () => {
+  const { board, of } = await start();
+  board.plugs({ ...ALL, wifi: 0 });
+  board.run(120_000);
+  board.weather({ ...FAIR, water: 1 });
+  board.run(1000);
+  const rained = board.clock;
+  board.weather(FAIR);
+  board.run(180_000);
+  assert.equal(of("alert").length, 0);
+  board.plugs(ALL);
+  board.run(20_000);
+  const alerts = of("alert").map((a) => JSON.parse(a));
+  assert.deepEqual(alerts.map((a) => a.type), ["rain_now"]);
+  assert.ok(Math.abs(alerts[0].ts - rained) <= 1);
+  board.run(120_000);
+  assert.equal(of("alert").length, 1);
+});
+
+test("an alert about old rain is dropped", async () => {
+  const { board, of } = await start();
+  board.plugs({ ...ALL, broker: 0 });
+  board.weather({ ...FAIR, water: 1 });
+  board.run(1000);
+  board.weather(FAIR);
+  board.run(15 * 60_000);
+  board.plugs(ALL);
+  board.run(70_000);
+  assert.equal(of("alert").length, 0);
+  assert.equal(board.queued, 0);
+});
+
+test("a sensor missing since power-on is reported once online, and works when plugged in later", async () => {
+  const { board, serial, of } = await start(FAIR, { ...ALL, bmp: 0, wifi: 0 });
+  board.run(5 * 60_000);
+  board.plugs({ ...ALL, bmp: 0 });
+  board.run(120_000);
+  assert.deepEqual(of("alert").map((a) => JSON.parse(a).detail), ["p"]);
+  assert.equal(of("telemetry").length, 0);
+  assert.ok(serial.some((l) => l.includes("BMP280 not found")));
+  board.plugs(ALL);
+  board.run(70_000);
+  assert.ok(of("telemetry").length >= 1);
+  assert.equal(board.pattern, "ok");
+});
+
+test("a sensor that comes and goes is reported once an hour, not every minute", async () => {
+  const { board, of } = await start();
+  for (let i = 0; i < 50; i++) {
+    board.plugs({ ...ALL, dht: i % 2 });
+    board.run(60_000);
+  }
+  assert.equal(of("alert").length, 1);
+  board.plugs(ALL);
+  board.run(20 * 60_000);
+  board.plugs({ ...ALL, dht: 0 });
+  board.run(70_000);
+  assert.equal(of("alert").length, 2);
+});
+
+test("no clock: readings wait undated, then arrive with the time they were taken", async () => {
+  const { board, of } = await start(FAIR, { ...ALL, ntp: 0 });
+  board.run(60 * 60_000);
+  assert.equal(of("telemetry").length, 0);
+  assert.ok(board.queued >= 59);
+  assert.ok(Number.isFinite(board.tendency)); // the pressure history works without the date
+  board.plugs(ALL);
+  board.run(6000);
+  const ts = of("telemetry").map((p) => JSON.parse(p).ts);
+  assert.ok(ts.length >= 59);
+  assert.ok(Math.abs(ts[0] - (NOON + 30)) <= 2, `first reading at +${ts[0] - NOON} s`);
+  assert.ok(ts.every((t, i) => i === 0 || Math.abs(t - ts[i - 1] - 60) <= 2));
+  assert.ok(Number.isFinite(board.rainP) || board.run(60_000) === undefined);
+  assert.ok(Number.isFinite(board.rainP));
+});
+
+test("two showers 25 minutes apart give two alerts, drizzle gives one", async () => {
+  const { board, of } = await start();
+  const wet = (water, ms) => (board.weather({ ...FAIR, water }), board.run(ms));
+  for (let i = 0; i < 10; i++) wet(1, 5000), wet(0, 60_000);
+  assert.equal(of("alert").length, 1);
+  wet(0, 25 * 60_000);
+  wet(1, 6000);
+  assert.equal(of("alert").length, 2);
+});
+
+test("connected, but the broker confirms nothing: readings and alerts are kept until it does", async () => {
+  const { board, of } = await start();
+  board.acks(0);
+  board.plugs({ ...ALL, dht: 0 });
+  board.run(70_000);
+  board.plugs(ALL);
+  board.weather({ ...FAIR, water: 1 });
+  board.run(120_000);
+  board.plugs({ ...ALL, dht: 0 });
+  board.run(60_000);
+  assert.equal(board.queued, 2);
+  assert.equal(of("telemetry").length, 1);
+  board.acks(1);
+  board.run(10_000);
+  assert.equal(board.queued, 0);
+  assert.equal(of("telemetry").length, 3);
+  assert.deepEqual(of("alert").map((a) => JSON.parse(a).type), ["rain_now", "sensor_fault"]);
+});
+
+test("a pressure sensor unplugged while running gives a fault, not junk values", async () => {
+  const { board, of } = await start();
+  board.plugs({ ...ALL, bmp: 0 });
+  board.run(130_000);
+  assert.equal(of("telemetry").length, 1);
+  assert.equal(board.pattern, "fault");
+  board.plugs(ALL);
+  board.run(60_000);
+  assert.equal(of("telemetry").length, 2);
+  assert.ok(Math.abs(JSON.parse(of("telemetry")[1]).p - 1015) < 0.2);
+});

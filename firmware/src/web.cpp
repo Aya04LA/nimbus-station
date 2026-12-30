@@ -64,7 +64,7 @@ void handleNow() {
   put(f, "rain", s.rain_predicted);
   put(f, "p", s.rain_p);
   put(f, "text", s.forecast);
-  put(f, "source", s.model_trained ? "edge_model" : "rule");
+  put(f, "source", s.from_model ? "edge_model" : "rule");
   put(o, "faults", s.faults);
   send(doc);
 }

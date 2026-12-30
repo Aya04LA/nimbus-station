@@ -57,13 +57,16 @@ bool updateForecastLatch(ForecastLatch& l, float p, float threshold, float hyste
   return false;
 }
 
-bool updateRainNowLatch(RainNowLatch& l, bool wet, uint32_t now, uint32_t min_gap_s) {
-  const bool edge = wet && !l.was_wet;
+bool rainNowArmed(const RainNowLatch& l, uint32_t now) {
+  if (l.last_wet_ts == 0) return true;
+  return !l.was_wet && now >= l.last_wet_ts && now - l.last_wet_ts >= RAIN_DRY_GAP_S;
+}
+
+bool updateRainNowLatch(RainNowLatch& l, bool wet, uint32_t now) {
+  const bool fire = wet && rainNowArmed(l, now);
   l.was_wet = wet;
-  if (!edge) return false;
-  if (l.last_alert_ts != 0 && now >= l.last_alert_ts && now - l.last_alert_ts < min_gap_s) return false;
-  l.last_alert_ts = now;
-  return true;
+  if (wet) l.last_wet_ts = now;
+  return fire;
 }
 
 }  // namespace nimbus

@@ -16,6 +16,7 @@ bool connectBlocking();
 void loop();
 
 bool online();
+uint32_t retryInMs();  // time until the next MQTT attempt, 0 when online or without Wi-Fi
 bool timeValid();
 int8_t rssi();
 

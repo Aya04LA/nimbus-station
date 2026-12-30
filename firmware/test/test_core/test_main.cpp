@@ -3,6 +3,8 @@
 #include <string.h>
 #include <unity.h>
 
+#include <initializer_list>
+
 #include "conversions.h"
 #include "edge.h"
 #include "payload.h"
@@ -97,6 +99,35 @@ void test_contract_ranges_flag_each_field() {
   TEST_ASSERT_FALSE(f & FAULT_LIGHT);
 }
 
+void test_exact_contract_limits_and_which_faults_block() {
+  const struct { float Reading::*field; float lo, hi; uint16_t fault; bool blocks; } fields[] = {
+      {&Reading::t, -40, 60, FAULT_T, true},          {&Reading::h, 0, 100, FAULT_H, true},
+      {&Reading::p, 870, 1085, FAULT_P, true},        {&Reading::t_bmp, -40, 85, FAULT_T_BMP, false},
+      {&Reading::light, 0, 1, FAULT_LIGHT, true},     {&Reading::rain_a, 0, 1, FAULT_RAIN_A, true},
+      {&Reading::vbat, 0, 5, FAULT_VBAT, false}};
+  for (const auto& f : fields) {
+    Reading r = goodReading();
+    for (float ok : {f.lo, f.hi}) {
+      r.*f.field = ok;
+      TEST_ASSERT_EQUAL_UINT16(0, validateReading(r));
+    }
+    for (float bad : {f.lo - 0.01f, f.hi + 0.01f}) {
+      r.*f.field = bad;
+      TEST_ASSERT_EQUAL_UINT16(f.fault, validateReading(r));
+    }
+    TEST_ASSERT_EQUAL(f.blocks, (FAULT_BLOCKING & f.fault) != 0);
+  }
+  Reading r = goodReading();
+  r.ts = 1700000000;
+  r.rssi = 0;
+  TEST_ASSERT_EQUAL_UINT16(0, validateReading(r));
+  r.ts = 1699999999;
+  r.rssi = 1;
+  TEST_ASSERT_EQUAL_UINT16(FAULT_TS | FAULT_RSSI, validateReading(r));
+  r.rssi = -121;
+  TEST_ASSERT_TRUE(validateReading(r) & FAULT_RSSI);
+}
+
 void test_sanitize_drops_bad_optional_fields_only() {
   Reading r = goodReading();
   r.t_bmp = 120;
@@ -116,6 +147,8 @@ void test_station_id_rule() {
   TEST_ASSERT_FALSE(isValidStationId("node/1"));
   TEST_ASSERT_FALSE(isValidStationId("node+1"));
   TEST_ASSERT_FALSE(isValidStationId(nullptr));
+  TEST_ASSERT_TRUE(isValidStationId("a23456789-123456789-123456789-12"));    // 32
+  TEST_ASSERT_FALSE(isValidStationId("a23456789-123456789-123456789-123"));  // 33
 }
 
 // ---------------------------------------------------------------- ring buffer
@@ -144,6 +177,19 @@ void test_ring_buffer_recovers_from_corrupt_rtc_memory() {
   b.push(5);
   TEST_ASSERT_EQUAL_UINT16(1, b.size());
   TEST_ASSERT_EQUAL_INT(5, b.oldest());
+}
+
+void test_ring_buffer_recovers_when_only_one_index_is_corrupt() {
+  RingBuffer<int, 4> b;
+  b.head = 4;
+  b.count = 1;
+  b.push(5);
+  TEST_ASSERT_EQUAL_UINT16(1, b.size());
+  b.head = 0;
+  b.count = 5;
+  b.push(6);
+  TEST_ASSERT_EQUAL_UINT16(1, b.size());
+  TEST_ASSERT_EQUAL_INT(6, b.oldest());
 }
 
 void test_ring_buffer_keeps_readings_in_order() {
@@ -196,6 +242,28 @@ void test_add_pressure_decimates_and_resets_on_clock_jump() {
   TEST_ASSERT_FALSE(addPressure(h, 1798000400, NAN));
   TEST_ASSERT_TRUE(addPressure(h, 1797000000, 1000));  // clock went backwards
   TEST_ASSERT_EQUAL_UINT16(1, h.size());
+}
+
+void test_tendency_window_capacity_gap_and_future_samples() {
+  static PressureHistory h;
+  const uint32_t t0 = 1798000000;
+  fillLinear(h, t0, 600, 1010.0f, -3.0f);  // 10 h: only the last 48 samples are kept
+  TEST_ASSERT_EQUAL_UINT16(48, h.size());
+  TEST_ASSERT_FLOAT_WITHIN(0.02f, -3.0f, tendency3h(h, t0 + 600 * 60));
+  TEST_ASSERT_TRUE(isnan(tendency3h(h, t0 + 300 * 60)));  // everything lies in the future
+
+  h.clear();
+  TEST_ASSERT_TRUE(addPressure(h, t0, 1000));
+  TEST_ASSERT_FALSE(addPressure(h, t0 + 269, 1000));
+  TEST_ASSERT_TRUE(addPressure(h, t0 + 270, 1000));  // a battery wake a few seconds early
+}
+
+void test_shift_pressure_keeps_the_tendency() {
+  static PressureHistory h;
+  fillLinear(h, 30, 90, 1010.0f, -4.0f);  // dated in seconds since power-on
+  shiftPressure(h, 1798000000);
+  TEST_ASSERT_EQUAL_UINT32(1798000030, h.oldest().ts);
+  TEST_ASSERT_FLOAT_WITHIN(0.02f, -4.0f, tendency3h(h, 1798000030 + 90 * 60));
 }
 
 // ---------------------------------------------------------------- edge model
@@ -253,16 +321,53 @@ void test_forecast_latch_fires_once_with_hysteresis() {
   TEST_ASSERT_TRUE(updateForecastLatch(l, 0.6f, 0.5f));
 }
 
-void test_rain_now_latch_edge_and_gap() {
+void test_rain_now_latch_flicker_and_next_shower() {
   RainNowLatch l{};
   const uint32_t t = 1798000000;
   TEST_ASSERT_FALSE(updateRainNowLatch(l, false, t));
   TEST_ASSERT_TRUE(updateRainNowLatch(l, true, t + 1));
   TEST_ASSERT_FALSE(updateRainNowLatch(l, true, t + 2));    // still wet: no repeat
-  TEST_ASSERT_FALSE(updateRainNowLatch(l, false, t + 60));
-  TEST_ASSERT_FALSE(updateRainNowLatch(l, true, t + 120));  // flicker inside 30 min
-  TEST_ASSERT_FALSE(updateRainNowLatch(l, false, t + 1900));
-  TEST_ASSERT_TRUE(updateRainNowLatch(l, true, t + 1901));
+  TEST_ASSERT_FALSE(rainNowArmed(l, t + 5000));             // however long it stays wet
+  TEST_ASSERT_FALSE(updateRainNowLatch(l, false, t + 3));
+  TEST_ASSERT_FALSE(updateRainNowLatch(l, true, t + 601));  // 599 s after the last drop
+  TEST_ASSERT_FALSE(updateRainNowLatch(l, false, t + 602));
+  TEST_ASSERT_FALSE(rainNowArmed(l, t + 1200));
+  TEST_ASSERT_TRUE(rainNowArmed(l, t + 1201));
+  TEST_ASSERT_TRUE(updateRainNowLatch(l, true, t + 1201));  // dry for 10 min: a new shower
+}
+
+void test_forecast_latch_ignores_nan_and_needs_the_full_hysteresis() {
+  ForecastLatch l{};
+  TEST_ASSERT_FALSE(updateForecastLatch(l, NAN, 0.5f));
+  TEST_ASSERT_TRUE(updateForecastLatch(l, 0.5f, 0.5f));  // exactly at the threshold
+  TEST_ASSERT_FALSE(updateForecastLatch(l, NAN, 0.5f));  // unknown is not "dry"
+  TEST_ASSERT_TRUE(l.fired);
+  updateForecastLatch(l, 0.41f, 0.5f);
+  TEST_ASSERT_TRUE(l.fired);
+  updateForecastLatch(l, 0.39f, 0.5f);
+  TEST_ASSERT_FALSE(l.fired);
+}
+
+void test_fault_latch_waits_for_delivery_and_limits_repeats() {
+  FaultLatch l{};
+  const uint32_t t = 1798000000;
+  TEST_ASSERT_FALSE(faultDue(l, 0, t));
+  TEST_ASSERT_TRUE(faultDue(l, FAULT_P, t));
+  TEST_ASSERT_TRUE(faultDue(l, FAULT_P, t + 60));  // not delivered yet: still due
+  faultDelivered(l, FAULT_P, t + 60);
+  TEST_ASSERT_FALSE(faultDue(l, FAULT_P, t + 90000));  // same fault for a day: told once
+  TEST_ASSERT_TRUE(faultDue(l, FAULT_P | FAULT_H, t + 90001));  // a new one
+  faultDelivered(l, FAULT_P | FAULT_H, t + 90001);
+  TEST_ASSERT_FALSE(faultDue(l, FAULT_P, t + 90100));  // H is back
+  TEST_ASSERT_FALSE(faultDue(l, FAULT_P | FAULT_H, t + 90200));  // H again, too soon
+  TEST_ASSERT_TRUE(faultDue(l, FAULT_P | FAULT_H, t + 90001 + FAULT_REPEAT_S));
+}
+
+void test_battery_low() {
+  TEST_ASSERT_FALSE(batteryLow(3.3f, 3.3f));
+  TEST_ASSERT_TRUE(batteryLow(3.29f, 3.3f));
+  TEST_ASSERT_FALSE(batteryLow(0.1f, 3.3f));  // no divider fitted
+  TEST_ASSERT_FALSE(batteryLow(NAN, 3.3f));
 }
 
 // ---------------------------------------------------------------- payloads
@@ -307,6 +412,28 @@ void test_alert_payload_and_escaping() {
       "{\"ts\":1798000000,\"type\":\"rain_forecast\",\"p\":0.734,\"source\":\"edge\","
       "\"detail\":\"say \\\"hi\\\"\\u000a\"}",
       buf);
+}
+
+void test_payload_details() {
+  char buf[320];
+  Reading r = goodReading();
+  r.t = -0.04f;
+  r.light = -0.0f;
+  r.rain_a = -0.0f;
+  formatTelemetry(r, "1.0.0", buf, sizeof buf);
+  TEST_ASSERT_NULL(strstr(buf, "-0.0"));
+  formatAlert(1798000000, ALERT_RAIN_FORECAST, 1.2f, "a\\b", buf, sizeof buf);
+  TEST_ASSERT_NOT_NULL(strstr(buf, "\"p\":1.000"));
+  TEST_ASSERT_NOT_NULL(strstr(buf, "a\\\\b"));
+}
+
+void test_config_edge_model_length() {
+  ConfigUpdate c{};
+  const char* fits = "{\"edge_model\":\"10000.10000.100\"}";  // 15 characters
+  TEST_ASSERT_TRUE(parseConfig(fits, strlen(fits), c));
+  TEST_ASSERT_EQUAL_STRING("10000.10000.100", c.edge_model);
+  const char* tooLong = "{\"edge_model\":\"10000.10000.1000\"}";
+  TEST_ASSERT_FALSE(parseConfig(tooLong, strlen(tooLong), c));
 }
 
 void test_config_parse_and_clamp() {
@@ -365,6 +492,15 @@ void test_breathe_goes_dark_and_bright() {
   TEST_ASSERT_EQUAL_UINT8(0, amber.b);
 }
 
+void test_alarm_colours_blink() {
+  TEST_ASSERT_EQUAL_UINT8(0, patternColor(PATTERN_RAIN_NOW, 0).b);
+  TEST_ASSERT_EQUAL_UINT8(255, patternColor(PATTERN_RAIN_NOW, 150).b);
+  TEST_ASSERT_EQUAL_UINT8(0, patternColor(PATTERN_RAIN_NOW, 150).r);
+  TEST_ASSERT_EQUAL_UINT8(0, patternColor(PATTERN_OFFLINE, 499).r);
+  TEST_ASSERT_EQUAL_UINT8(255, patternColor(PATTERN_OFFLINE, 500).r);
+  TEST_ASSERT_EQUAL_UINT8(255, patternColor(PATTERN_RAIN_SOON, 800).b);
+}
+
 void test_backoff_doubles_caps_and_jitters() {
   TEST_ASSERT_EQUAL_UINT32(1000, backoffMs(0, 0));
   TEST_ASSERT_EQUAL_UINT32(2000, backoffMs(1, 0));
@@ -386,30 +522,40 @@ int main() {
   RUN_TEST(test_in_range_rejects_nan);
   RUN_TEST(test_good_reading_has_no_faults);
   RUN_TEST(test_contract_ranges_flag_each_field);
+  RUN_TEST(test_exact_contract_limits_and_which_faults_block);
   RUN_TEST(test_sanitize_drops_bad_optional_fields_only);
   RUN_TEST(test_station_id_rule);
   RUN_TEST(test_ring_buffer_fifo_and_overwrite);
   RUN_TEST(test_ring_buffer_recovers_from_corrupt_rtc_memory);
+  RUN_TEST(test_ring_buffer_recovers_when_only_one_index_is_corrupt);
   RUN_TEST(test_ring_buffer_keeps_readings_in_order);
   RUN_TEST(test_tendency_recovers_a_linear_fall);
   RUN_TEST(test_tendency_ignores_samples_older_than_3h);
   RUN_TEST(test_tendency_needs_45_minutes);
   RUN_TEST(test_add_pressure_decimates_and_resets_on_clock_jump);
+  RUN_TEST(test_tendency_window_capacity_gap_and_future_samples);
+  RUN_TEST(test_shift_pressure_keeps_the_tendency);
   RUN_TEST(test_logistic_model_maths);
   RUN_TEST(test_installed_model_matches_python);
   RUN_TEST(test_installed_model_can_alert_again);
   RUN_TEST(test_zambretti_rule);
   RUN_TEST(test_forecast_latch_fires_once_with_hysteresis);
-  RUN_TEST(test_rain_now_latch_edge_and_gap);
+  RUN_TEST(test_rain_now_latch_flicker_and_next_shower);
+  RUN_TEST(test_forecast_latch_ignores_nan_and_needs_the_full_hysteresis);
+  RUN_TEST(test_fault_latch_waits_for_delivery_and_limits_repeats);
+  RUN_TEST(test_battery_low);
   RUN_TEST(test_telemetry_matches_contract_example);
   RUN_TEST(test_telemetry_battery_mode_includes_vbat_and_omits_missing_t_bmp);
   RUN_TEST(test_telemetry_never_sends_a_truncated_payload);
   RUN_TEST(test_alert_payload_and_escaping);
+  RUN_TEST(test_payload_details);
+  RUN_TEST(test_config_edge_model_length);
   RUN_TEST(test_config_parse_and_clamp);
   RUN_TEST(test_config_rejects_bad_input_without_side_effects);
   RUN_TEST(test_semver);
   RUN_TEST(test_pattern_priority);
   RUN_TEST(test_breathe_goes_dark_and_bright);
+  RUN_TEST(test_alarm_colours_blink);
   RUN_TEST(test_backoff_doubles_caps_and_jitters);
   return UNITY_END();
 }

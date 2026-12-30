@@ -20,7 +20,7 @@ struct Snapshot {
   float rain_p;            // model probability, NaN when the rule is used
   bool rain_predicted;
   const char* forecast;    // human-readable reason
-  bool model_trained;
+  bool from_model;         // false = the simple rule (no trained model, or no clock yet)
 };
 
 // `cold` = power-on/reset (not a deep-sleep wake): clears the RTC state.
@@ -30,8 +30,11 @@ uint32_t intervalS();
 void onConfig(const char* json, size_t len);
 
 void measure();          // one full reading + edge prediction; queues telemetry and alerts
-bool pollRain();         // true if a rain_now alert was just raised
-void flush();            // publishes queued telemetry (oldest first) and pending alerts
+// Raises a rain_now alert if the plate has just got wet. `woken` = the plate woke the chip up:
+// it counts as rain even if the drop has already run off.
+void pollRain(bool woken = false);
+bool rainWakeUseful();   // would rain raise an alert now? If not, sleep through it
+void flush();            // publishes pending alerts, then queued telemetry (oldest first)
 nimbus::StationState uiState();
 
 const Snapshot& snapshot();

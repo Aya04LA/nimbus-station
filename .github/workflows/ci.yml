@@ -4,12 +4,15 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22 }
       - name: Firmware header matches the contract
         run: node tools/gen-contract-header.mjs --check
@@ -26,47 +29,47 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: hardware/option-a-sled } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-a-sled/package-lock.json }
       - run: npm ci
       - run: npm run build            # fails if the mesh is not a valid closed solid
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: nimbus-sled-stl, path: hardware/option-a-sled/out/ }
 
   pcb:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: hardware/option-b-pcb } }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-b-pcb/package-lock.json }
       - run: npm ci
       - run: npm run build            # re-routes the board; exits 1 on any DRC / routing error
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: nimbus-node-gerbers, path: hardware/option-b-pcb/out/ }
 
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - id: fw
-        name: Firmware present?
-        run: |
-          if [ -f firmware/platformio.ini ]; then echo "present=true" >> "$GITHUB_OUTPUT"
-          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::no firmware/platformio.ini yet, skipping build"; fi
-      - if: steps.fw.outputs.present == 'true'
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with: { python-version: '3.12' }
-      - if: steps.fw.outputs.present == 'true'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 22 }
+      - run: pip install platformio==6.2.0 ziglang==0.17.1
+      - name: Build for the ESP32, with each jumper option
         run: |
-          pip install platformio
           cp firmware/include/secrets.example.h firmware/include/secrets.h
           pio run -d firmware -e esp32dev
-          pio test -d firmware -e native
-      - if: steps.fw.outputs.present == 'true'
-        name: Same firmware on the virtual board
+          sed -i 's/^#define RAIN_POWER_SWITCHED 0/#define RAIN_POWER_SWITCHED 1/' firmware/src/config.h
+          grep -q '^#define RAIN_POWER_SWITCHED 1' firmware/src/config.h
+          pio run -d firmware -e esp32dev
+          git checkout firmware/src/config.h
+      - name: Unit tests
+        run: pio test -d firmware -e native -e native_sanitize
+      - name: Same firmware on the virtual board, USB and battery mode
         run: |
-          pip install ziglang==0.17.1
           python firmware/sim/build.py
-          node --test firmware/sim/board.test.mjs firmware/sim/link.test.mjs
+          git diff --exit-code --stat -- firmware/sim/web/nimbus.wasm  # the committed one is up to date
+          node --test firmware/sim/*.test.mjs

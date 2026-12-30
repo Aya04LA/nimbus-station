@@ -45,12 +45,15 @@ struct ForecastLatch {
 };
 bool updateForecastLatch(ForecastLatch& l, float p, float threshold, float hysteresis = 0.1f);
 
-// "rain_now" fires on a dry -> wet edge of the comparator, at most once per
-// `min_gap_s`, so a drizzle that flickers the DO pin raises one alert, not twenty.
+// "rain_now" fires when the plate gets wet after RAIN_DRY_GAP_S of dry weather. A drizzle that
+// flickers the DO pin raises one alert, not twenty, and the next real shower raises its own.
+constexpr uint32_t RAIN_DRY_GAP_S = 600;
 struct RainNowLatch {
   bool was_wet;
-  uint32_t last_alert_ts;
+  uint32_t last_wet_ts;  // 0 = never
 };
-bool updateRainNowLatch(RainNowLatch& l, bool wet, uint32_t now, uint32_t min_gap_s = 1800);
+// True if a wet plate would raise an alert now (also: is it worth waking up for?).
+bool rainNowArmed(const RainNowLatch& l, uint32_t now);
+bool updateRainNowLatch(RainNowLatch& l, bool wet, uint32_t now);
 
 }  // namespace nimbus

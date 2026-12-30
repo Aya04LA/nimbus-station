@@ -47,6 +47,9 @@ struct Writer {
   int finish() { return ok ? (int)len : -1; }
 };
 
+// Avoids "-0.0" for a value that rounds to zero.
+double tidy(float v, float half_step) { return fabsf(v) < half_step ? 0.0 : (double)v; }
+
 }  // namespace
 
 const char* alertTypeName(AlertType t) {
@@ -61,9 +64,9 @@ int formatTelemetry(const Reading& r, const char* fw, char* out, size_t cap) {
   if (!out || cap == 0) return -1;
   Writer w{out, cap, 0, true};
   w.add("{\"ts\":%lu,\"seq\":%lu,\"t\":%.1f,\"h\":%.1f,\"p\":%.2f", (unsigned long)r.ts,
-        (unsigned long)r.seq, (double)r.t, (double)r.h, (double)r.p);
-  if (!isnan(r.t_bmp)) w.add(",\"t_bmp\":%.1f", (double)r.t_bmp);
-  w.add(",\"light\":%.3f,\"rain_a\":%.3f,\"rain_wet\":%s", (double)r.light, (double)r.rain_a,
+        (unsigned long)r.seq, tidy(r.t, 0.05f), (double)r.h, (double)r.p);
+  if (!isnan(r.t_bmp)) w.add(",\"t_bmp\":%.1f", tidy(r.t_bmp, 0.05f));
+  w.add(",\"light\":%.3f,\"rain_a\":%.3f,\"rain_wet\":%s", tidy(r.light, 0.0005f), tidy(r.rain_a, 0.0005f),
         r.rain_wet ? "true" : "false");
   if (!isnan(r.vbat)) w.add(",\"vbat\":%.2f", (double)r.vbat);
   w.add(",\"rssi\":%d,\"fw\":", (int)r.rssi);

@@ -34,6 +34,7 @@ struct RingBuffer {
   }
 
   // i = 0 is the oldest item.
+  T& at(uint16_t i) { return items[(head + i) % N]; }
   const T& at(uint16_t i) const { return items[(head + i) % N]; }
   const T& oldest() const { return at(0); }
   const T& newest() const { return at(count - 1); }

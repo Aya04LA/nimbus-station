@@ -13,7 +13,7 @@
 #define INPUT 0
 #define OUTPUT 1
 #define INPUT_PULLUP 2
-#define RTC_DATA_ATTR
+#define RTC_DATA_ATTR __attribute__((section("rtc_data")))  // kept when the board sleeps
 
 uint32_t millis();
 void delay(uint32_t ms);
@@ -26,7 +26,7 @@ void ledcSetup(uint8_t channel, uint32_t hz, uint8_t bits);
 void ledcAttachPin(uint8_t pin, uint8_t channel);
 void ledcWrite(uint8_t channel, uint32_t duty);
 void ledcWriteTone(uint8_t channel, uint32_t hz);
-void configTzTime(const char* tz, const char* server1, const char* server2);
+void configTzTime(const char* tz, const char* server1, const char* server2, const char* server3);
 
 // The clock of the simulation, not the computer's: it can be fast-forwarded.
 time_t simTime(time_t* out);

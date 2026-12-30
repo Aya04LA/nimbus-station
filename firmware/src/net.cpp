@@ -64,11 +64,13 @@ void begin(ConfigHandler onConfig) {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
-  // Time survives deep sleep in the RTC; NTP corrects it whenever we are online.
-  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com");
+  // Time survives deep sleep in the RTC; NTP corrects it whenever we are online. The broker's
+  // machine comes last: with an NTP server on it (chrony), the clock also works without internet.
+  configTzTime(TZ_INFO, "pool.ntp.org", "time.google.com", MQTT_HOST);
 
   mqtt.begin(MQTT_HOST, MQTT_PORT, tcp);
   mqtt.setOptions(30 /* keep-alive s */, true /* clean session */, 2000 /* command timeout ms */);
+  mqtt.dropOverflow(true);  // skip a message larger than the buffer instead of disconnecting
   mqtt.onMessageAdvanced(onMessage);
 }
 
@@ -114,6 +116,11 @@ void loop() {
     nextAttemptMs = millis() + wait;
     Serial.printf("[net] retrying MQTT in %lu ms\n", (unsigned long)wait);
   }
+}
+
+uint32_t retryInMs() {
+  const int32_t left = (int32_t)(nextAttemptMs - millis());
+  return online() || WiFi.status() != WL_CONNECTED || left < 0 ? 0 : (uint32_t)left;
 }
 
 bool online() { return WiFi.status() == WL_CONNECTED && mqtt.connected(); }

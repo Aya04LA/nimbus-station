@@ -9,7 +9,7 @@ namespace nimbus {
 enum Mode : uint8_t { MODE_ALWAYS_ON = 0, MODE_BATTERY = 1 };
 
 struct Reading {
-  uint32_t ts;      // unix seconds (UTC); 0 = clock not set yet
+  uint32_t ts;      // unix seconds (UTC), or seconds since power-on until the clock is set
   uint32_t seq;     // +1 per reading, resets on power-on (survives deep sleep)
   float t;          // degC, DHT22
   float h;          // % RH, DHT22

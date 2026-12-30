@@ -6,6 +6,7 @@ class MQTTClient {
   explicit MQTTClient(int) {}
   void begin(const char*, int, WiFiClient&) {}
   void setOptions(int, bool, int) {}
+  void dropOverflow(bool) {}
   void onMessageAdvanced(Callback cb) { callback_ = cb; }
   void setWill(const char* topic, const char* payload, bool retained, int qos);
   bool connect(const char* id, const char* user, const char* password);

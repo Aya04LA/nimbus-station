@@ -37,6 +37,20 @@ uint16_t validateReading(const Reading& r) {
   return f;
 }
 
+bool faultDue(FaultLatch& l, uint16_t faults, uint32_t now) {
+  l.healed |= l.known & ~faults;
+  if (faults & ~l.known) return true;
+  return (faults & l.healed) && now - l.last_ts >= FAULT_REPEAT_S;
+}
+
+void faultDelivered(FaultLatch& l, uint16_t faults, uint32_t now) {
+  l.known |= faults;
+  l.healed &= ~faults;
+  l.last_ts = now;
+}
+
+bool batteryLow(float volts, float limit) { return volts >= 2.5f && volts < limit; }
+
 void sanitize(Reading& r) {
   const uint16_t f = validateReading(r);
   if (f & FAULT_T_BMP) r.t_bmp = NAN;

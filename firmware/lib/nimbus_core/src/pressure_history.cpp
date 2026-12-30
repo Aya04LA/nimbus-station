@@ -15,6 +15,10 @@ bool addPressure(PressureHistory& h, uint32_t ts, float p) {
   return true;
 }
 
+void shiftPressure(PressureHistory& h, uint32_t offset_s) {
+  for (uint16_t i = 0; i < h.size(); ++i) h.at(i).ts += offset_s;
+}
+
 float tendency3h(const PressureHistory& h, uint32_t now) {
   const uint32_t window = 3 * 3600;
   const uint32_t from = now > window ? now - window : 0;
