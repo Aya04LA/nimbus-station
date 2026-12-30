@@ -18,5 +18,5 @@ As long as both sides respect it, each person can build, test and demo their par
 2. To change it, open a PR in **both** repos, bump `version`, and get the other person's review.
    - Adding an optional field is a minor bump.
    - Renaming or removing a field, or making a field required, is a major bump.
-3. The firmware never hard-codes topics or ranges. They come from `firmware/include/nimbus_contract.h`, which is generated from this file (`npm run contract` in `tools/`).
+3. The firmware never hard-codes topics or ranges. They come from `firmware/include/nimbus_contract.h`, which is generated from this file (`node tools/gen-contract-header.mjs`).
 4. The server validates every message against this file. Messages that break it are logged and counted, never stored silently.

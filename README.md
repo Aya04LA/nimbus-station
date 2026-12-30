@@ -5,71 +5,88 @@ Hardware, CAD and firmware by **Aya Laajoul** ([@Aya04LA](https://github.com/Aya
 
 ![CI](https://github.com/Aya04LA/nimbus-station/actions/workflows/ci.yml/badge.svg)
 
+> **Status: designed and tested in software, not built yet.** The circuit board hasn't been made and the firmware hasn't run on a real ESP32.
+
 <p align="center">
-  <img src="hardware/option-a-sled/out/preview-with-devkit.svg" width="48%" alt="Printed ESP32 sled with the DevKit in place">
-  <img src="hardware/option-b-pcb/out/nimbus-node-pcb.svg" width="48%" alt="Nimbus Node v1 carrier PCB">
+  <a href="https://aya04la.github.io/nimbus-station/"><img src="docs/images/virtual-board.gif" width="720" alt="The virtual board: water on the rain sensor turns the light blue, cutting the Wi-Fi turns it red, and an hour of damp air makes the model predict rain"></a><br>
+  <b><a href="https://aya04la.github.io/nimbus-station/">Try the virtual board</a></b>: the station's real firmware, running in your browser.
 </p>
 
 Nimbus measures temperature, humidity, pressure, light and rain at *your* spot, where the regional forecast is often wrong. This repo is **the station itself**: the electronics, the enclosure and the code that runs on it.
 
-The data goes to **[nimbus-insights](https://github.com/K40ut4r/nimbus-insights)**, built by Kaoutar. Her repo stores the readings, learns from them, and forecasts the next 3 hours.
+The data goes to **[nimbus-insights](https://github.com/K40ut4r/nimbus-insights)**, built by Kaoutar. That repo stores the readings, learns from them, and forecasts the next 3 hours.
 
 > EFM project, IoT module: Project 15, *Station météo locale et prévision à court terme*.
 
 ## What's in here
 
-### 🔌 Nimbus Node v1: a custom carrier PCB
+<p align="center">
+  <img src="docs/images/board.png" width="49%" alt="Drawing of the Nimbus Node v2 circuit board with its labelled connectors">
+  <img src="docs/images/sled.png" width="46%" alt="3D view of the printed sled holding the ESP32 board">
+</p>
+
+### 🔌 Nimbus Node v2: a custom carrier PCB
 A board designed around the ESP32 DevKit instead of a breadboard tangle. See [`hardware/`](hardware/).
 - Labelled ports for every sensor.
-- **Jumper-selectable rain-sensor power**: always on (so rain wakes the chip instantly) or switched by GPIO (so the plate corrodes slower).
+- **Jumper-selectable rain-sensor power**: always on (rain wakes the chip) or on only during a reading (the plate corrodes slower).
 - Works with **either RGB LED type**.
-- **Battery mode** with a low-quiescent regulator that bypasses the DevKit's power-hungry one, plus battery-voltage sensing.
-- 0 DRC errors, 2 layers, Gerbers ready to order. The whole board is **code** ([`board.mjs`](hardware/option-b-pcb/board.mjs)): change a line and CI re-routes and re-checks it.
+- **Battery mode** with a low-quiescent regulator that bypasses the DevKit's power-hungry one, plus battery-voltage sensing. Read the [battery safety box](hardware/README.md#battery-safety) first.
+- 2 layers, Gerbers included. The whole board is **code** ([`board.mjs`](hardware/option-b-pcb/board.mjs)): change a line and CI re-routes it and checks holes, gaps and connections. KiCad's own check is still to do before ordering.
 
 ### 🖨️ Printed sled: the no-solder option
 A parametric 3D-printed cradle with a labelled wire comb and an embossed logo. It prints with no supports and uses **the same footprint as the PCB**, so both fit the same enclosure. See [`sled.mjs`](hardware/option-a-sled/sled.mjs).
 
-### 📡 Firmware v0.2
+### 📡 Firmware v0.3
 ESP32 firmware (PlatformIO, Arduino) with:
 - **two power modes** chosen by a jumper: always-on, or wake → measure → publish → deep sleep;
-- **wake-on-rain**: the rain plate's comparator wakes the chip instantly. It is armed only while the plate is dry, so a wet plate can't cause a wake loop;
-- an **offline queue** in RTC memory that survives deep sleep. Readings leave the queue only after the broker confirms them (MQTT QoS 1);
-- **on-device rain prediction** (Edge AI) from the 3 h pressure tendency, which keeps working with the network unplugged;
+- **wake-on-rain**: the first drop after a dry spell wakes the chip. Drizzle can't keep it awake;
+- an **offline queue** that survives deep sleep. Readings and alerts leave it only after the broker confirms them (MQTT QoS 1);
+- **on-device rain prediction** (Edge AI) from humidity, time of day and the 3 h pressure tendency. Model 1.0.0, trained by Kaoutar, relies mostly on humidity, and **about 3 alerts in 4 are still false**;
 - a local JSON endpoint at `http://nimbus.local/api/now`, and an RGB LED + buzzer status language.
 
-All the decision logic lives in a hardware-free core library covered by **35 unit tests that run in CI**. Details: [`firmware/README.md`](firmware/README.md).
+The decision logic lives in a hardware-free core library with **45 unit tests**. The whole firmware also runs on the virtual board in **27 more tests**, battery mode included. Details: [`firmware/README.md`](firmware/README.md).
 
 ### 📜 Contract-driven
-Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`](contract/), the interface shared with nimbus-insights. CI fails if the firmware header or the other repo's copy drifts.
+Topics, QoS and valid ranges are generated from [`contract/nimbus-contract.json`](contract/), the interface shared with nimbus-insights. CI fails if the firmware header or the other repo's copy differs.
 
 ## Status
-| | |
-|---|---|
-| ✅ | Carrier PCB v1 designed, auto-routed, DRC clean, Gerbers exported |
-| ✅ | Printed sled designed (STL), with the screw-head clearance problem found and fixed |
-| ✅ | Shared contract + generated firmware header, checked in CI |
-| 🔜 | Stevenson screen (radiation shield), electronics box, rain-sensor cradle, mast clamp |
-| ✅ | Firmware v0.2: sensors → MQTT, power modes, wake-on-rain, offline queue; builds + 35 unit tests in CI |
-| ✅ | Virtual board: the real firmware running in a web page, with 6 tests ([how](firmware/README.md#virtual-board-the-firmware-without-the-hardware)) |
-| 🔜 | First flash on the real station, sensor calibration |
-| ✅ | Trained rain model 1.0.0 from nimbus-insights compiled in, checked against Python (not yet run on a real board) |
-| 🔜 | Real measurements: deep-sleep current, battery life, RSSI |
+**Done, in software**
+- Shared contract and generated firmware header
+- Firmware v0.3, compiled in CI for the ESP32
+- Virtual board running that same firmware
+- Rain model 1.0.0 compiled in, with the same results as in Python
+- Carrier PCB v2 and printed sled designed
+
+**Next, on real hardware**
+- First flash on an ESP32, then sensor calibration
+- Measurements: deep-sleep current, battery life, Wi-Fi signal
+- KiCad check of the PCB, then ordering and soldering it
+- Printing the sled
+- Stevenson screen (radiation shield), electronics box, rain-sensor cradle, mast clamp
 
 ## Build it
+Each block can be pasted on its own, from the root of the repository.
+
 ```bash
-cd hardware/option-a-sled && npm ci && npm run build   # -> out/nimbus-sled.stl
-cd hardware/option-b-pcb  && npm ci && npm run build   # -> out/ gerbers, BOM, KiCad, SVGs
-node tools/gen-contract-header.mjs                     # after any contract change
-cd firmware && pio run -e esp32dev && pio test -e native   # firmware build + unit tests
+( cd hardware/option-a-sled && npm ci && npm run build )   # -> out/nimbus-sled.stl
 ```
+```bash
+( cd hardware/option-b-pcb && npm ci && npm run build && npm test )   # -> out/: Gerbers, BOM, KiCad files
+```
+```bash
+cp -n firmware/include/secrets.example.h firmware/include/secrets.h   # then fill in your Wi-Fi and broker
+pio run -d firmware -e esp32dev && pio test -d firmware -e native
+```
+
+New to PlatformIO or to the ESP32? Follow [First flash, step by step](firmware/README.md#first-flash-step-by-step).
 
 ## Repo map
 ```
 contract/    shared interface with nimbus-insights
-hardware/    option-a-sled (3D print) · option-b-pcb (custom board) · build guide
-firmware/    ESP32 code (PlatformIO)
-tools/       code generators
-docs/        project plan
+hardware/    option-a-sled (3D print) · option-b-pcb (custom board) · wiring and build guide
+firmware/    ESP32 code (PlatformIO) · sim/ = the virtual board
+tools/       generators: contract header, pictures
+docs/        pictures, and the original plan
 ```
 
 ---
@@ -79,3 +96,6 @@ Part of **Nimbus**, a two-person project:
 |---|---|---|
 | 🛰️ The station: hardware, CAD, firmware | Aya Laajoul | **nimbus-station** (you are here) |
 | 🧠 The intelligence: data, ML, API, dashboard | Kaoutar | [nimbus-insights](https://github.com/K40ut4r/nimbus-insights) |
+
+## Credits
+Built with [tscircuit](https://github.com/tscircuit/tscircuit), [Manifold](https://github.com/elalish/manifold), [opentype.js](https://github.com/opentypejs/opentype.js), [ArduinoJson](https://github.com/bblanchon/ArduinoJson), [arduino-mqtt](https://github.com/256dpi/arduino-mqtt), and Adafruit's [BMP280](https://github.com/adafruit/Adafruit_BMP280_Library) and [DHT](https://github.com/adafruit/DHT-sensor-library) libraries. The letters on the sled are [DejaVu Sans Bold](https://dejavu-fonts.github.io/) ([licence](hardware/option-a-sled/font/LICENSE.txt)).

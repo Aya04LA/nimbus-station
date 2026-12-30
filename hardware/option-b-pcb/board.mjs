@@ -1,5 +1,5 @@
-﻿// Nimbus Node v1: carrier PCB for an ESP32 DevKit V1 (DOIT, 30 pin).
-// Run: node board.mjs  -> out/ (schematic + PCB SVGs, Gerbers, BOM, KiCad PCB, netlist)
+// Nimbus Node v2: carrier PCB for an ESP32 DevKit V1 (DOIT, 30 pin).
+// Run: npm run build  -> out/ (schematic + PCB SVGs, Gerbers, BOM, KiCad PCB, netlist)
 //
 // Same 80 x 56 mm outline and 4 x M3 holes (+/-36, +/-24) as the printed sled (option A),
 // so both mount on the same standoffs. The DevKit plugs into two 15-pin female headers
@@ -26,7 +26,7 @@ const n = (name) => `net.${name}`;
 const header = (name, x, y, pins, extra = {}) =>
   h('pinheader', {
     name, pinCount: pins.length, pitch: '2.54mm', pcbX: x, pcbY: y,
-    pinLabels: pins.map((p) => p[0]), showSilkscreenPinLabels: true,
+    pinLabels: pins.map((p) => p[0]), showSilkscreenPinLabels: false, // drawn by silkscreen() below, large enough to read
     connections: Object.fromEntries(pins.filter((p) => p[1]).map(([l, net]) => [l, n(net)])),
     ...extra,
   });
@@ -44,9 +44,12 @@ const botNets = { V3V3: 'V3_3', GND: 'GND', D4: 'DHT', RX2: 'LED_R', TX2: 'LED_G
 
 export function NimbusNode() {
   return h('board', {
-    width: '80mm', height: '56mm', borderRadius: '3mm', title: 'Nimbus Node v1',
+    width: '80mm', height: '56mm', borderRadius: '3mm', title: 'Nimbus Node v2',
     solderMaskColor: '#1d3b5c', silkscreenColor: '#ffffff',
     minTraceWidth: 0.25, nominalTraceWidth: 0.3,
+    // What a cheap fab makes without extra cost (checked again in check.mjs)
+    minViaHoleDiameter: 0.3, minViaPadDiameter: 0.6, minViaHoleEdgeToViaHoleEdgeClearance: 0.3,
+    minTraceToPadEdgeClearance: 0.2, minViaEdgeToPadEdgeClearance: 0.2, minTraceToHoleEdgeClearance: 0.3,
   },
     // --- ESP32 DevKit sockets ---
     header('J1', HDR_X, DK_Y + ROW_PITCH / 2, TOP_ROW.map((l) => [l, topNets[l]]), { gender: 'female' }),
@@ -71,7 +74,7 @@ export function NimbusNode() {
 
     // buzzer driver: NPN low-side switch + flyback diode
     h('chip', {
-      name: 'Q1', footprint: 'to92', pcbX: 25, pcbY: PASSIVE_Y, manufacturerPartNumber: 'S8050 (or 2N2222A, E-B-C)',
+      name: 'Q1', footprint: 'to92_id0.7mm_od1.05mm', pcbX: 25, pcbY: PASSIVE_Y, manufacturerPartNumber: 'S8050 (or 2N2222A, E-B-C)',
       pinLabels: { pin1: 'E', pin2: 'B', pin3: 'C' },
       connections: { E: n('GND'), B: n('Q1_B'), C: n('BUZ_N') },
     }),
@@ -114,19 +117,74 @@ export function NimbusNode() {
     ...[[-36, 24], [36, 24], [-36, -24], [36, -24]].map(([x, y], i) =>
       h('hole', { name: `H${i + 1}`, diameter: '3.2mm', pcbX: x, pcbY: y })),
 
-    // --- silkscreen (under the DevKit: visible when it's unplugged) ---
-    h('silkscreentext', { text: 'NIMBUS NODE', pcbX: HDR_X, pcbY: DK_Y + 2, fontSize: '3.2mm', anchorAlignment: 'center' }),
-    h('silkscreentext', { text: 'v1  EFM IoT 2026  Aya & Kaoutar', pcbX: HDR_X, pcbY: DK_Y - 3, fontSize: '1.2mm', anchorAlignment: 'center' }),
-    h('silkscreentext', { text: 'USB', pcbX: -37.5, pcbY: DK_Y, fontSize: '1.2mm', anchorAlignment: 'center' }),
-    h('silkscreentext', { text: 'RAIN PWR', pcbX: 26.5, pcbY: 3.7, fontSize: '1mm', anchorAlignment: 'center' }),
-    h('silkscreentext', { text: 'RGB COM', pcbX: 26.5, pcbY: -3.8, fontSize: '1mm', anchorAlignment: 'center' }),
-    h('silkscreentext', { text: 'BATT ONLY', pcbX: 25, pcbY: 13.2, fontSize: '1mm', anchorAlignment: 'center' }),
   );
+}
+
+// ---------- silkscreen ----------
+// Fabs print lines and letters under about 1 mm badly, so every text is 1 mm or taller.
+// Pin labels: header -> [y of the labels, names in pin order]
+const PIN_LABELS = {
+  J1: [21, ['VIN', 'GND', '13', '12', '14', '27', '26', '25', '33', '32', '35', '34', 'VN', 'VP', 'EN']],
+  J2: [-4.6, ['3V3', 'GND', '15', '2', '4', 'RX2', 'TX2', '5', '18', '19', '21', 'RX0', 'TX0', '22', '23']],
+  J_DHT: [-22.2, ['3V3', 'DAT', 'GND']], J_BMP: [-22.2, ['VCC', 'GND', 'SCL', 'SDA']],
+  J_RAIN: [-22.2, ['VCC', 'GND', 'DO', 'AO']], J_LDR: [-22.2, ['3V3', 'SIG']],
+  J_RGB: [-22.2, ['R', 'G', 'B', 'COM']], J_BUZ: [-22.2, ['+', '-']], J_MODE: [-22.2, ['33', 'GND']],
+  JP1: [7.9, ['3V3', 'VR', 'IO25']], JP2: [0.4, ['GND', 'COM', '3V3']],
+  JP3: [17.4, ['LDO', '3V3']], J_I2C: [23.6, ['GND', 'VCC', 'SCL', 'SDA']],
+};
+// Other texts: [text, x, y, height]
+const TEXTS = [
+  ['NIMBUS NODE', HDR_X, DK_Y + 2, 3.2], ['v2  EFM IoT 2026  Aya & Kaoutar', HDR_X, DK_Y - 3, 1.2],
+  ['USB', -37.8, DK_Y, 1.2],
+  ['J1', -17.2, 22.6, 1.1], ['J2', -17.2, -3, 1.1],
+  ['J_DHT', -27.5, -26.7, 1.1], ['J_BMP', -17, -26.7, 1.1], ['J_RAIN', -5, -26.7, 1.1], ['J_LDR', 4.5, -26.7, 1.1],
+  ['J_RGB', 13.5, -26.7, 1.1], ['J_BUZ', 22.5, -26.7, 1.1], ['J_MODE', 29.5, -26.7, 1.1],
+  ['JP1 RAIN PWR', 26.5, 3.8, 1.1], ['JP2 RGB COM', 26.5, -3.8, 1.1], ['JP3 BATTERY ONLY', 25, 13.3, 1.1],
+  ['+', 28.73, 23.3, 2.4], ['-', 31.27, 23.3, 2.4], ['J_BAT', 32.2, 21.3, 1.1], ['J_I2C', 17, 22.1, 1.1],
+  ['R1', -31.8, -15, 1.1], ['R2', -0.3, -15, 1.1], ['R3', 7.2, -15, 1.1], ['R4', 10.7, -15, 1.1], ['R5', 14.2, -15, 1.1],
+  ['R6', 18.2, -15, 1.1], ['R7', 12.7, 9, 1.1], ['R8', 16.2, 9, 1.1], ['D1', 32.4, -15, 1.1], ['K', 32.2, -9.9, 1.1],
+  ['Q1', 25, -9.5, 1.1], ['E', 21.9, -14, 1.1], ['C', 28.1, -14, 1.1],
+  ['U1', 22.9, 22.7, 1.1], ['C1', 19.6, 20.5, 1.1], ['C2', 30.5, 19.4, 1.1], ['C3', 24, 11, 1.1],
+  ['J_EXP', 36.6, 9.7, 1.1],
+  ...['3V3', 'GND', '5V', '13', '14', '26', '23'].map((t, i) => [t, 34.3, 7.62 - i * 2.54, 1.1]),
+];
+
+function silkscreen(cj) {
+  const kept = cj.filter((e) => e.type !== 'pcb_silkscreen_text');
+  const source = Object.fromEntries(cj.filter((e) => e.type === 'source_component').map((e) => [e.source_component_id, e.name]));
+  const component = Object.fromEntries(cj.filter((e) => e.type === 'pcb_component').map((e) => [source[e.source_component_id], e.pcb_component_id]));
+  const ports = cj.filter((e) => e.type === 'pcb_port');
+  const board = cj.find((e) => e.type === 'pcb_board');
+  let id = 0;
+  const text = (t, x, y, height) => kept.push({
+    type: 'pcb_silkscreen_text', pcb_silkscreen_text_id: `pcb_silkscreen_text_${id++}`, text: t, font: 'tscircuit2024',
+    font_size: height, anchor_position: { x, y }, anchor_alignment: 'center', ccw_rotation: 0, layer: 'top',
+    subcircuit_id: board.subcircuit_id,
+  });
+  for (const [name, [y, labels]] of Object.entries(PIN_LABELS)) {
+    const pins = ports.filter((p) => p.pcb_component_id === component[name]);
+    if (pins.length !== labels.length) throw new Error(`${name}: ${pins.length} pins, ${labels.length} labels`);
+    labels.forEach((label, i) => text(label, pins[i].x, y, 1));
+  }
+  for (const t of TEXTS) text(...t);
+  // The stripe of D1 (its cathode, K) as on the part itself
+  const diode = ports.filter((p) => p.pcb_component_id === component.D1);
+  const names = Object.fromEntries(cj.filter((e) => e.type === 'source_port').map((e) => [e.source_port_id, [e.name, ...(e.port_hints ?? [])]]));
+  const cathode = diode.find((p) => names[p.source_port_id].includes('cathode'));
+  const inward = Math.sign(PASSIVE_Y - cathode.y);
+  const path = (route, stroke_width) => kept.push({
+    type: 'pcb_silkscreen_path', pcb_silkscreen_path_id: `pcb_silkscreen_path_d1_${id++}`, layer: 'top', route, stroke_width,
+    pcb_component_id: component.D1, subcircuit_id: board.subcircuit_id,
+  });
+  const [x, y] = [cathode.x, cathode.y + inward * 3];
+  path([{ x: x - 0.9, y }, { x: x + 0.9, y }], 0.6);
+  path([{ x: x - 0.9, y }, { x: x - 0.9, y: y + inward * 4 }, { x: x + 0.9, y: y + inward * 4 }, { x: x + 0.9, y }], 0.15);
+  return kept;
 }
 
 export async function build() {
   const circuit = new RootCircuit();
   circuit.add(h(NimbusNode));
   await circuit.renderUntilSettled();
-  return circuit.getCircuitJson();
+  return silkscreen(circuit.getCircuitJson());
 }

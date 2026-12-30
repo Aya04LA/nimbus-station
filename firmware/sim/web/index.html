@@ -11,9 +11,15 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
+<p id="start" class="card start">
+  <b>Nimbus</b><br>
+  <span lang="en">The virtual board is starting. If nothing happens, this page was opened as a file: it needs a web server. In the repository, run <code>python -m http.server 8770 --directory firmware/sim/web</code>, then open http://localhost:8770.</span><br>
+  <span lang="fr">La carte virtuelle démarre. Si rien ne se passe, la page a été ouverte comme un fichier : il lui faut un serveur web (commande ci-dessus).</span>
+</p>
 <header class="bar">
   <h1>Nimbus <span class="muted" data-t="title"></span></h1>
   <span class="chip" data-t="simulated"></span>
+  <span id="state-mini" class="state-mini" aria-hidden="true" hidden></span>
   <button id="sound" type="button" class="button" aria-pressed="true"></button>
   <button id="lang" type="button" class="button"></button>
 </header>
@@ -27,7 +33,7 @@
       <p id="link" class="link" role="status"></p>
       <p class="muted clock"><span data-t="clock"></span> <b id="clock"></b> · <span id="next"></span></p>
     </div>
-    <svg id="board" viewBox="50 20 810 512" role="group">
+    <svg id="board" viewBox="40 20 820 520" role="group">
       <g class="wires" aria-hidden="true">
         <path class="w1" d="M200 95 C290 95 280 215 362 215"/>
         <path class="w2" d="M200 262 C280 262 290 265 362 265"/>
@@ -96,10 +102,18 @@
       </g>
     </svg>
     <div class="actions">
-      <button id="pour" type="button" class="button primary" data-t="pour"></button>
+      <button id="tour" type="button" class="button primary" data-t="tour"></button>
+      <button id="pour" type="button" class="button" data-t="pour"></button>
       <button id="storm" type="button" class="button" data-t="storm"></button>
       <button id="minute" type="button" class="button" data-t="minute"></button>
       <button id="reset" type="button" class="button" data-t="reset"></button>
+    </div>
+    <div id="guide" class="guide" hidden>
+      <p id="guide-text" aria-live="polite"></p>
+      <div class="actions">
+        <button id="guide-next" type="button" class="button primary"></button>
+        <button id="guide-stop" type="button" class="button" data-t="stop"></button>
+      </div>
     </div>
   </section>
 
@@ -112,6 +126,7 @@
   <section class="card" aria-labelledby="plugs-title">
     <h2 id="plugs-title" data-t="plugs"></h2>
     <div class="switches" id="switches"></div>
+    <p class="muted small plugs-note"><span data-t="plugsNote"></span> <button id="measure" type="button" class="button small-button" data-t="measure"></button></p>
     <dl class="facts">
       <div><dt data-t="queued"></dt><dd id="queued"></dd></div>
       <div><dt data-t="tendency"></dt><dd id="tendency"></dd></div>
@@ -128,6 +143,6 @@
     <ol id="serial" class="log" tabindex="0"></ol>
   </section>
 </main>
-<footer class="muted small" data-t="footer"></footer>
+<footer class="muted small"><span data-t="footer"></span> <a href="https://github.com/Aya04LA/nimbus-station" data-t="code"></a></footer>
 </body>
 </html>

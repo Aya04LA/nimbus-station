@@ -19,11 +19,8 @@ jobs:
       - name: Contract matches nimbus-insights (Kaoutar's repo)
         run: |
           url=https://raw.githubusercontent.com/K40ut4r/nimbus-insights/main/contract/nimbus-contract.json
-          if curl -fsSL "$url" -o /tmp/theirs.json; then
-            diff -u contract/nimbus-contract.json /tmp/theirs.json && echo "contracts are identical"
-          else
-            echo "::warning::could not fetch nimbus-insights contract (repo private or not created yet)"
-          fi
+          curl -fsSL --retry 5 --retry-all-errors "$url" -o /tmp/theirs.json
+          diff -u contract/nimbus-contract.json /tmp/theirs.json && echo "contracts are identical"
 
   sled:
     runs-on: ubuntu-latest
@@ -33,7 +30,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-a-sled/package-lock.json }
       - run: npm ci
-      - run: npm run build            # fails if the mesh is not a valid closed solid
+      - name: Build the STL (fails if it is not one closed solid)
+        run: |
+          rm out/nimbus-sled.stl
+          npm run build
+          git diff --exit-code --stat -- out  # the committed STL is up to date
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: nimbus-sled-stl, path: hardware/option-a-sled/out/ }
 
@@ -45,7 +46,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with: { node-version: 22, cache: npm, cache-dependency-path: hardware/option-b-pcb/package-lock.json }
       - run: npm ci
-      - run: npm run build            # re-routes the board; exits 1 on any DRC / routing error
+      - name: Route and check the board
+        run: |
+          npm run build
+          npm test
+          # The committed files are up to date (KiCad's hold random ids)
+          git diff --exit-code --stat -- out ':!out/*.kicad_*'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with: { name: nimbus-node-gerbers, path: hardware/option-b-pcb/out/ }
 

@@ -4,3 +4,5 @@ firmware/include/secrets.h
 hardware/option-b-pcb/out/view.html
 .env
 .DS_Store
+# Large previews: npm run build draws them, tools/images.mjs turns them into docs/images
+hardware/option-a-sled/out/*.svg

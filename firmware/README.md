@@ -1,17 +1,37 @@
 # Nimbus firmware (ESP32, PlatformIO + Arduino)
 
-> Status: **v0.2.0 written, builds in CI, unit-tested on the PC. Not yet run on real hardware.**
-> The first flash on the real station is the next step. The calibration values in
-> `src/config.h` are placeholders until then.
+> Status: **v0.3.0 builds in CI and is tested on the PC and on the virtual board. It has not run on real hardware yet.**
+> The calibration values in `src/config.h` are placeholders until then.
 
 ## Quick start
+From the root of the repository:
 ```bash
-cd firmware
-cp include/secrets.example.h include/secrets.h   # then fill in Wi-Fi, MQTT, station id, TZ
-pio run -e esp32dev -t upload -t monitor          # build, flash, open the serial log
-pio test -e native                                # unit tests on the PC (needs gcc)
+cp -n firmware/include/secrets.example.h firmware/include/secrets.h   # then fill in Wi-Fi, MQTT, station id, TZ
+```
+```bash
+pio run -d firmware -e esp32dev -t upload -t monitor   # build, flash, open the serial log
+```
+```bash
+pio test -d firmware -e native                         # unit tests on the PC (needs gcc)
 ```
 Leave the `J_MODE` jumper off for **always-on** mode (USB power). Fit it for **battery** mode.
+
+### First flash, step by step
+1. Install PlatformIO: the *PlatformIO IDE* extension of VS Code, or `pip install platformio`.
+2. Use a USB cable that carries data. Many phone cables only charge, and then no port appears.
+3. If no port appears, install the driver of your board's USB chip: CP210x or CH340 (it's written on the small chip near the USB socket).
+4. Have an MQTT broker running on the same network. The one in nimbus-insights works, or any Mosquitto. The station works without it, but shows a red light.
+5. Fill in `secrets.h`. The ESP32 only sees **2.4 GHz** Wi-Fi.
+6. Run the upload command. If it stays at `Connecting...`, hold the **BOOT** button of the DevKit until writing starts.
+7. Read the serial log, and compare the light with this table:
+
+| You see | Look at |
+|---|---|
+| Red blinking, no `MQTT connected` in the log | Wi-Fi name and password, 2.4 GHz network, broker address, user and password |
+| Amber | The log says which value is missing: `t,h` = DHT22 wiring, `p` = BMP280 wiring (or it is a BME280) |
+| `[measure]` lines but nothing published | The clock isn't set yet: the station needs an NTP server, see *Clock* below |
+| Fast blue on a dry plate | DO wire, or the small screw on the rain module that sets its threshold |
+| No light at all | JP2 / `RGB_COMMON_ANODE` don't match your LED type |
 
 ## How it is built
 ```
@@ -36,7 +56,7 @@ firmware/
     web.*                     local JSON endpoint + mDNS
     ui.*                      RGB LED (LEDC PWM) + buzzer chirps
     config.h                  pins, jumper options, calibration, timing
-  test/test_core/             34 Unity tests for lib/nimbus_core
+  test/test_core/             45 Unity tests for lib/nimbus_core
 ```
 The split is deliberate. Every decision the station makes, like "is this reading valid?", "is rain coming?" or "should I alert again?", lives in `nimbus_core`, which has **no hardware dependency** and runs under `pio test -e native` in CI. The `src/` files only move bytes between pins and that core.
 
@@ -45,9 +65,9 @@ The split is deliberate. Every decision the station makes, like "is this reading
 |---|---|---|
 | I²C SDA / SCL (BMP280, J_I2C) | 21 / 22 | BMP280 at 0x76 or 0x77 (a BME280 has chip id 0x60 and needs another library) |
 | DHT22 data | 4 | read at most once every 2 s |
-| Rain AO / DO / power | 34 / 27 / 25 | DO = `ext0` wake source (active LOW); power via JP1 |
+| Rain AO / DO / power | 34 / 27 / 25 | DO = `ext0` wake source (active LOW). With JP1 on IO25, set `RAIN_POWER_SWITCHED 1` |
 | LDR | 35 | ADC1 |
-| Battery sense | 32 | 220k/220k divider: V = pin volts × 2 |
+| Battery sense | 32 | 220k/220k divider: V = pin volts × 2. Without it, set `BATTERY_SENSE 0` |
 | RGB R / G / B | 16 / 17 / 18 | LEDC PWM; set `RGB_COMMON_ANODE 1` if JP2 is on 3V3 |
 | Buzzer | 19 | via NPN Q1 |
 | Mode jumper | 33 | LOW = battery / deep-sleep mode |
@@ -57,15 +77,18 @@ Every analog input is on **ADC1**, because ADC2 is unusable while Wi-Fi is on.
 ## Behaviour
 - **Always-on mode** (USB): measures every 60 s (or `interval_s` from the server) and keeps MQTT up. It reconnects with exponential backoff plus jitter (1 s → 60 s), so a classroom of stations doesn't hammer the broker in sync. It checks the rain comparator every 200 ms and serves the local JSON endpoint.
 - **Battery mode** (J_MODE fitted): wake → Wi-Fi (10 s timeout) → MQTT → read the retained `config` → measure → publish → deep sleep for `interval_s` minus the time awake. The pressure history, offline queue, sequence counter and alert latches all live in `RTC_DATA_ATTR` memory, which survives deep sleep. They are cleared on a real power-on or reset, and whenever a firmware update changes their layout.
-- **Wake on rain:** before sleeping, the DO pin is armed as an `ext0` wake source, **but only if the plate is dry**. Armed while wet, the low level would wake the chip again at once, in a loop that would flatten the battery. A wake on rain publishes `alert {type: rain_now}`, flashes fast blue and chirps 3 times.
+- **Wake on rain:** before sleeping, the DO pin is armed as an `ext0` wake source, but only once the plate has been dry for 10 minutes. Armed while wet, or while drizzle flickers the plate, it would wake the chip again and again and flatten the battery. The wake itself counts as rain, even if the drop is gone before the Wi-Fi is up. With the switched rain power (`RAIN_POWER_SWITCHED 1`) the plate is off between readings, so there is no wake on rain, and rain is seen at the next reading.
 - **Offline buffer:** valid readings queue with their original `ts`/`seq` (64 slots: about 1 h in always-on mode, 5 h 20 min at 5-minute intervals). They are sent oldest-first and removed only after the broker's **PUBACK**. When the queue is full the oldest reading is dropped and counted in `/health`.
-- **Validation:** a reading missing a required field, or outside the contract ranges, is **not published**: the contract forbids it. It raises one `sensor_fault` alert when the fault appears or changes, not on every reading, and shows amber. A bad *optional* field (`t_bmp`, `vbat`) is simply omitted. A reading taken before the clock has ever been set is dropped, because `ts` is required.
-- **Alerts are live only.** A `rain_now` alert that arrives two hours late is noise, so alerts raised while offline show on the LED and buzzer but are not queued.
+- **Alerts** go out before the queued readings, with the time they happened, and also wait for the PUBACK. A `rain_now` alert older than 10 minutes is dropped, a `rain_forecast` after an hour: late, they are noise. One shower gives one alert, and the next one needs 10 dry minutes first.
+- **Validation:** a reading missing a required field, or outside the contract ranges, is **not published**: the contract forbids it. The `sensor_fault` alert is sent once per problem, and at most once an hour for a sensor that comes and goes. The light shows amber. A bad *optional* field (`t_bmp`, `vbat`) is simply omitted. A BMP280 that is plugged in later is found at the next reading.
+- **Clock:** `ts` is required, so nothing is published before the first NTP answer. Readings, alerts and pressure taken before are kept, and get their real time when it comes. The station asks `pool.ntp.org`, `time.google.com`, then the broker's machine: with an NTP server on the Pi (`chrony` with an `allow` line), it needs no internet.
+- **Empty battery:** below 3.3 V the station stops using Wi-Fi and checks again once an hour. This doesn't replace a protected cell.
+- **Watchdog:** a firmware that hangs for 60 s restarts.
 
 ### Edge AI: rain prediction on the chip
 Each reading updates the 3 h pressure tendency: a least-squares slope over the last 3 h, one sample per 5 min. It stays "unknown" until it has at least 45 minutes of data, so a fresh boot can't raise a false alarm.
 - **With a trained model** (`EDGE_MODEL_TRAINED 1`, today): `p = logistic(tendency, humidity, hour of day)`. `rain_forecast` fires once when `p` crosses the threshold. It re-arms only after `p` drops 0.1 below the threshold, so a value hovering at the line can't spam.
-- **Without one**: a simplified Zambretti-style rule on sea-level pressure and the tendency. This is also the **baseline the trained model has to beat** in nimbus-insights.
+- **Without a trained model, or before the clock is set** (the model needs the hour): a simplified Zambretti-style rule on sea-level pressure and the tendency. This is also the **baseline the trained model has to beat** in nimbus-insights.
 
 **What to expect from model 1.0.0.** Replayed on ERA5 weather for 2026, which it never saw in training:
 
@@ -76,7 +99,7 @@ Each reading updates the 3 h pressure tendency: a least-squares slope over the l
 
 It catches nearly twice as many rain episodes as the rule, but **about 3 alerts in 4 are still false**. It hasn't been scored on the station's own readings yet.
 
-The prediction needs no network, so the station still warns about rain with the Wi-Fi unplugged.
+Humidity weighs far more in this model than the pressure tendency. The prediction runs on the chip, so the station still warns with the Wi-Fi unplugged. After a restart without any clock, it uses the rule.
 
 ### `edge_model.h` format: the handoff from nimbus-insights
 Kaoutar's exporter writes this file. The firmware reads exactly these macros:
@@ -92,14 +115,15 @@ Kaoutar's exporter writes this file. The firmware reads exactly these macros:
 The feature order is fixed: `tend3h` (hPa per 3 h, **station** pressure), `rh` (%), `hour_sin`, `hour_cos`, where the hour is local time from `TZ_INFO`. The device computes `z = intercept + Σ coef·(x − mean)/scale` and then `p = 1/(1+e^−z)`. The unit test `test_installed_model_matches_python` checks that the chip's code gives the probabilities Python computed for the installed file.
 
 ### Virtual board: the firmware without the hardware
+**[Open it in your browser](https://aya04la.github.io/nimbus-station/)**, or run it yourself:
 ```bash
 python -m http.server 8770 --directory firmware/sim/web    # then open http://localhost:8770
 ```
-`sim/` compiles **this firmware, unchanged** (`main`, `net`, `sensors`, `station`, `ui` and all of `nimbus_core`) to WebAssembly and runs it in a web page: pour water on the plate, unplug a sensor, cut the Wi-Fi, bring the rain in, and watch the LED, buzzer, serial monitor and MQTT messages. It works offline.
+`sim/` compiles **this firmware, unchanged** (`main`, `net`, `sensors`, `station`, `ui` and all of `nimbus_core`) to WebAssembly and runs it in a web page: pour water on the plate, unplug a sensor, cut the Wi-Fi, bring the rain in, and watch the LED, buzzer, serial monitor and MQTT messages. The guided tour shows the main situations in a minute. It works offline.
 
-Only what surrounds the code is simulated, in `sim/sim.cpp`: pins, sensors, Wi-Fi, broker and clock. **It can't show** electrical problems, real sensor behaviour, battery mode, or the local web page (`web.cpp`), so it doesn't replace the first flash.
+Only what surrounds the code is simulated, in `sim/sim.cpp`: pins, sensors, Wi-Fi, broker and clock. **It can't show** electrical problems, real sensor behaviour or the local web page (`web.cpp`), so it doesn't replace the first flash. Battery mode isn't on the page, but the tests run it, sleeps included (`sim/battery.mjs`).
 
-After changing the firmware: `pip install ziglang==0.17.1`, then `pio run -d firmware` once (it downloads ArduinoJson), `python firmware/sim/build.py` and `node --test firmware/sim/board.test.mjs`.
+After changing the firmware: `pip install ziglang==0.17.1`, then `pio run -d firmware` once (it downloads ArduinoJson), `python firmware/sim/build.py` and `node --test firmware/sim/*.test.mjs`.
 
 **With the dashboard:** in [nimbus-insights](https://github.com/K40ut4r/nimbus-insights), cloned next to this repository, `python -m nimbus.demo --board` opens the board and the dashboard side by side. What the board publishes goes through the real backend.
 

@@ -1,11 +1,12 @@
 // Nimbus Node, option A: 3D-printed ESP32 DevKit sled.
-// Run: node sled.mjs   -> out/nimbus-sled.stl (+ preview SVGs)
+// Run: npm run build   -> out/nimbus-sled.stl (+ preview SVGs, not in git)
 // Every dimension is in millimetres and lives in P below. MEASURE YOUR BOARD with calipers first:
 // clone DevKits vary by +/-1 mm. The outline and the 4 mounting holes are shared with
 // the option B PCB, so both drop onto the same standoffs in the electronics box.
 import Module from 'manifold-3d/manifold.js';
 import opentype from 'opentype.js';
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { renderSvg } from './render.mjs';
 
 export const P = {
@@ -26,8 +27,8 @@ export const P = {
   ],
   labelY: -19.5, labelSize: 3.4, engrave: 0.6,
   // logo panel
-  logoText: 'NIMBUS', logoSize: 5.5, logoX: 27, logoY: -0.5, emboss: 0.8,
-  font: 'C:/Windows/Fonts/segoeuib.ttf', // static (non-variable) font: no overlapping contours
+  logoText: 'NIMBUS', logoSize: 4.8, logoX: 27, logoY: -0.5, emboss: 0.8,
+  font: new URL('./font/DejaVuSans-Bold-capitals.ttf', import.meta.url), // capitals and digits only; static (non-variable) font: no overlapping contours
 };
 
 const wasm = await Module();
@@ -50,7 +51,8 @@ const signedArea = (pts) => {
   return a / 2;
 };
 function textSection(text, size, fontPath) {
-  const font = opentype.parse(fs.readFileSync(fontPath).buffer);
+  const file = fs.readFileSync(fontPath);
+  const font = opentype.parse(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength));
   const path = font.getPath(text, 0, 0, size * 1.37); // ~cap height = size
   const contours = [];
   let cur = [], last = [0, 0];
@@ -195,11 +197,28 @@ export function toStl(manifold, name) {
   return buf;
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+// What a slicer needs: one closed solid (every edge shared by two triangles, in opposite directions)
+function checkStl(stl) {
+  const edges = new Map();
+  const corner = (i, k) => stl.subarray(84 + i * 50 + 12 + k * 12, 84 + i * 50 + 24 + k * 12).toString('hex');
+  for (let i = 0; i < stl.readUInt32LE(80); i++) {
+    const c = [0, 1, 2].map((k) => corner(i, k));
+    for (const [a, b] of [[c[0], c[1]], [c[1], c[2]], [c[2], c[0]]]) {
+      if (edges.get(b + a)) edges.set(b + a, edges.get(b + a) - 1);
+      else edges.set(a + b, (edges.get(a + b) ?? 0) + 1);
+    }
+  }
+  const open = [...edges.values()].filter(Boolean).length;
+  if (open) throw new Error(`the STL is not closed: ${open} open edges`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   fs.mkdirSync('out', { recursive: true });
   const { sled, dk } = buildSled();
   if (sled.status() !== 'NoError') throw new Error('mesh error: ' + sled.status());
-  fs.writeFileSync('out/nimbus-sled.stl', toStl(sled, 'nimbus-sled'));
+  const stl = toStl(sled, 'nimbus-sled');
+  checkStl(stl);
+  fs.writeFileSync('out/nimbus-sled.stl', stl);
   const b = sled.boundingBox();
   const ghost = devkitGhost(P, dk);
   fs.writeFileSync('out/preview-sled.svg', renderSvg([{ m: sled, color: [235, 238, 242] }], { az: -35, el: 32 }));

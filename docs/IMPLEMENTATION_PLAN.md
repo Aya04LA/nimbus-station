@@ -1,3 +1,5 @@
+> **Original plan, December 2026, kept as a record.** Several things have changed since. The [README](../README.md) and the ones in `firmware/` and `hardware/` are up to date.
+
 # Nimbus: Local Weather Station & Short-Term Forecast
 ### EFM IoT module, Project 15 (Station météo locale et prévision à court terme)
 
