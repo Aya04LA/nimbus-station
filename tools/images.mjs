@@ -92,7 +92,6 @@ async function animation() {
 await Promise.all([
   picture("board.png", boardSvg(), 840, 600),
   picture("sled.png", sled("preview-with-devkit"), 760, 571),
-  picture("sled-front.png", sled("preview-front"), 760, 568),
   animation(),
 ]);
 await browser.close();

@@ -111,9 +111,9 @@ Every analog input is on **ADC1**, because ADC2 stops working when Wi-Fi is on. 
 
 ### Ordering
 1. Open `option-b-pcb/out/nimbus-node.kicad_pcb` in KiCad and run *Inspect → Design Rules Checker*. Print the board at 100 % on paper and lay your DevKit and parts on it.
-1. Upload `option-b-pcb/out/nimbus-node-gerbers.zip` to any PCB fab (JLCPCB, PCBWay…): 2 layers, 1.6 mm thickness, any colour.
-2. Most fabs show a preview after upload. **Check it** against the drawing above before you pay.
-3. Parts: `nimbus-node-bom.csv` lists what goes on the board, with quantities and what only battery mode needs. The sensors are in the list of option A.
+2. Upload `option-b-pcb/out/nimbus-node-gerbers.zip` to any PCB fab (JLCPCB, PCBWay…): 2 layers, 1.6 mm thickness, any colour.
+3. Most fabs show a preview after upload. **Check it** against the drawing above before you pay.
+4. Parts: `nimbus-node-bom.csv` lists what goes on the board, with quantities and what only battery mode needs. The sensors are in the list of option A.
 
 ### Editing it
 - **In code (recommended):** edit `board.mjs` and run `npm run build`. Everything regenerates, re-routes and re-checks.
